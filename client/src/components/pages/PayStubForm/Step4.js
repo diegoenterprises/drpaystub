@@ -42,6 +42,15 @@ function Step4(props) {
   const [templateImages, setTemplateImages] = useState({});
   const [currentImages, setCurrentImages] = useState([]);
   const [userData, setUserData] = useState();
+  const [taxSummary, setTaxSummary] = useState([]);
+
+  // Turns any failed request into a sentence the customer can act on.
+  const describeError = (err) => {
+    const data = err && err.response && err.response.data;
+    if (data && typeof data.message === "string" && data.message) return data.message;
+    if (data && typeof data.detail === "string" && data.detail) return data.detail;
+    return "We could not prepare your pay stub. Please go back, check your entries and try again.";
+  };
 
   const componentRef = useRef();
 
@@ -82,6 +91,7 @@ function Step4(props) {
   useEffect(() => {
     window.scrollTo(0, 0);
     (async () => {
+     try {
       props.loadingFn(true);
 
       const _params = {
@@ -129,6 +139,11 @@ function Step4(props) {
       //   hours_worked: ["12", "31"],
       // };
       setEmail(_params.emailAddress);
+      if (!Array.isArray(_params.pay_dates) || _params.pay_dates.length === 0) {
+        setPageStatus("error");
+        setErrorMessage("Please go back to the salary step and add at least one pay period.");
+        return;
+      }
       const paydates = _params.pay_dates.length;
       setPaystubCount(paydates);
       setAmount(20 * paydates);
@@ -141,11 +156,22 @@ function Step4(props) {
       const { data } = await axios.post("/api/paystub/save-stub", formData);
       if (data.status === false) {
         setPageStatus("error");
-        setErrorMessage(data.message);
+        setErrorMessage(
+          typeof data.message === "string" && data.message
+            ? data.message
+            : "Please go back, check your entries and try again."
+        );
         return;
       }
       setPaystubId(data.paystub._id);
-      getPaystubs(data.paystub._id);
+      await getPaystubs(data.paystub._id);
+     } catch (err) {
+      console.error("[Step4] Could not prepare the pay stub:", err);
+      setPageStatus("error");
+      setErrorMessage(describeError(err));
+     } finally {
+      props.loadingFn(false);
+     }
     })();
   }, []);
 
@@ -156,11 +182,16 @@ function Step4(props) {
       paystubId: id,
       template: initialTemplate,
     });
-    if (data.status === false) {
+    if (data.status === false || data.success === false || !Array.isArray(data.templates)) {
       setPageStatus("error");
-      setErrorMessage(data.message);
+      setErrorMessage(
+        typeof data.message === "string" && data.message
+          ? data.message
+          : "We could not prepare your pay stub. Please go back, check your entries and try again."
+      );
       return;
     }
+    if (Array.isArray(data.taxSummary)) setTaxSummary(data.taxSummary);
 
     const initialImages = data.templates;
     setTemplateImages((prev) => ({ ...prev, [initialTemplate]: initialTemplate === 1 ? initialImages : { loaded: true, images: initialImages } }));
@@ -239,6 +270,24 @@ function Step4(props) {
               })}
             </div>
             <hr />
+            {pageStatus === "show" && taxSummary.length > 0 && (
+              <div className="text-muted" style={{ fontSize: 13, marginBottom: 12 }}>
+                {taxSummary.map((item, idx) => {
+                  const paid = item.paymentDate
+                    ? `${item.paymentDate.slice(5, 7)}/${item.paymentDate.slice(8, 10)}/${item.paymentDate.slice(0, 4)}`
+                    : "";
+                  const net = typeof item.netPayCents === "number" ? (item.netPayCents / 100).toFixed(2) : null;
+                  return (
+                    <div key={idx}>
+                      Paid {paid}: {item.workerType === "contractor"
+                        ? "independent contractor, no tax withheld"
+                        : `${item.rules && item.rules.federal ? item.rules.federal.taxYear : ""} tax rules`}
+                      {net ? `, net pay $${net}` : ""}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {pageStatus === "show" && (
               <>
                 <Carousel
@@ -361,7 +410,7 @@ function Step4(props) {
                 <div className="gen-progress">
                   <div className="gen-progress-bar" />
                 </div>
-                <p className="gen-subtitle">Applying security layers &amp; formatting&hellip;</p>
+                <p className="gen-subtitle">Calculating taxes &amp; formatting&hellip;</p>
               </div>
             )}
           </form>

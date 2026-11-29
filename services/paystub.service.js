@@ -227,19 +227,25 @@ function verifiedCounty(value) {
 }
 
 /**
- * The three short lines printed under "Exemptions/Allowances": the federal
- * withholding basis, the state, and the rule year, exactly as computed.
+ * The short lines printed under "Exemptions/Allowances": the federal
+ * withholding basis, Form W-4 credits and extra withholding when present, the
+ * state, and the rule year, exactly as computed.
  */
 function withholdingLines(result, filingStatus, stateCode) {
   if (result.isContractor) {
     return ["Independent contractor (Form 1099-NEC)", "No tax withheld from this payment"];
   }
   const w4 = result.w4 || {};
+  const dollars = (cents, digits) =>
+    (cents / 100).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   const federalParts = [FILING_STATUS_LABEL[filingStatus]];
   if (w4.step2Checked) federalParts.push("two jobs");
-  if (w4.step3CreditsCents > 0) federalParts.push(`credits $${(w4.step3CreditsCents / 100).toFixed(0)}`);
+  // Form W-4 Step 3 credits and Step 4(c) extra withholding get their own line
+  // so nothing is cut off in the narrow header column.
+  const w4Parts = [];
+  if (w4.step3CreditsCents > 0) w4Parts.push(`credits $${dollars(w4.step3CreditsCents, 0)}`);
   if (w4.step4AdditionalWithholdingCents > 0) {
-    federalParts.push(`extra $${(w4.step4AdditionalWithholdingCents / 100).toFixed(2)}`);
+    w4Parts.push(`extra $${dollars(w4.step4AdditionalWithholdingCents, 2)} per period`);
   }
   const stateName = STATE_NAMES[stateCode] || stateCode;
   const titleCase = stateName === "WASHINGTON DC"
@@ -248,11 +254,10 @@ function withholdingLines(result, filingStatus, stateCode) {
   const stateLine = result.rules.state.appliedTaxYear === null && !result.taxes.territorialIncomeTaxLabel
     ? `State: ${titleCase} (no wage income tax)`
     : `State: ${titleCase}`;
-  return [
-    `Federal: ${federalParts.join(", ")}`,
-    stateLine,
-    `Tax rules: ${result.rules.federal.taxYear}`,
-  ];
+  const lines = [`Federal: ${federalParts.join(", ")}`];
+  if (w4Parts.length > 0) lines.push(`Form W-4: ${w4Parts.join(", ")}`);
+  lines.push(stateLine, `Tax rules: ${result.rules.federal.taxYear}`);
+  return lines;
 }
 
 function itemKey(text) {

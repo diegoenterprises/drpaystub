@@ -93,11 +93,13 @@ function Step3(props) {
   };
   const [payDate, setPayDate] = useState([new Date()]);
   const [hireDate, setHireDate] = useState();
-  const [salaried, setSalaried] = useState(
-    props.paid === "Hourly" ? false : true
-  );
+  // Coming back from the preview keeps the pay type that was chosen before.
+  const startsHourly =
+    (props.step3 && props.step3.employment_status === "Hourly") ||
+    (!(props.step3 && props.step3.employment_status) && props.paid === "Hourly");
+  const [salaried, setSalaried] = useState(!startsHourly);
   const [signature, setSignature] = useState();
-  const [hourly, setHourly] = useState(props.paid === "Hourly" ? true : false);
+  const [hourly, setHourly] = useState(startsHourly);
   const [annualSalary, setAnnualSalary] = useState();
 
   const payFrequency = {
@@ -172,7 +174,7 @@ function Step3(props) {
                 }
                 name="employment_status"
                 value="Hourly"
-                // checked={content.employment_status == 'Hourly' ? true : false}
+                checked={hourly}
                 onChange={handleHourlyChange}
                 required
               />
@@ -182,7 +184,6 @@ function Step3(props) {
           <div className="form-check-inline">
             <label className="form-check-label">
               <input
-                aaa
                 ref={register}
                 type="radio"
                 className={
@@ -191,7 +192,7 @@ function Step3(props) {
                 }
                 name="employment_status"
                 value="Salary"
-                // checked={content.employment_status == 'Salaried' ? true : false}
+                checked={salaried}
                 onChange={handleSalariedChange}
                 required
               />

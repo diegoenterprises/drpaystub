@@ -1,36 +1,83 @@
-# 2026 payroll-tax certification containment
+# Payroll-tax certification containment
 
-Status: **blocked**. This is a temporary safety boundary, not the target product.
+Status as of 2026-11-29: **pay stubs open, W-2 products closed.**
 
-The payroll, paystub, W-2, and EFW2 implementation inherited at commit
-`e51173f5c9b4cfeb3430b6181b7947d7391e85f7` has not passed the 2026 IRS/SSA
-certification suite. Until a reviewed server-authoritative implementation
-passes official-source golden vectors, no caller may create, buy, preview,
-download, or export a newly calculated tax result or tax artifact.
+The gate in `middlewares/taxCertificationContainment.js` is default-deny: a
+route is reachable only when it is listed in code. It is deliberately not
+controlled by an environment variable; changing the list takes a code review.
 
-## Runtime policy
+## What is open
 
-The policy is deliberately not controlled by an environment variable. A code
-review is required to remove or narrow it.
+Pay-stub routes (all under `/api/paystub`):
 
-Allowed product routes:
+| Route | What it enforces |
+| --- | --- |
+| `POST /save-stub` | Validates the request, runs the full calculation once, stores it as a draft. Payment fields sent by the browser are discarded. A logo is accepted only as a real PNG or JPEG and is stored under a random name outside the public folder. |
+| `POST /templates` | Renders watermarked previews under unguessable file names and returns the tax summary. |
+| `GET /payment-intent` | Price is computed by the server from the stored request ($20 per stub). The browser cannot set an amount or a discount. |
+| `POST /redeem-coupon` | Compares the code with `PAYSTUB_COUPON_CODE` on the server. No code is shipped to the browser. |
+| `POST /getZip` | Releases final documents only when the request is paid in full, redeemed, or owned by an administrator. Otherwise HTTP 402. |
+| `GET /ytd-profiles` | Signed-in customer's own history. |
+| `GET /test-email` | Administrators only. |
 
-- `GET /api/paystub/ytd-profiles` — authenticated tenant history metadata.
-- `GET /api/w2-wizard/my-w2s` — authenticated tenant W-2 history inventory.
-- `OPTIONS` — transport preflight only.
+`OPTIONS` is always allowed (transport preflight only).
 
-Blocked paystub routes:
+## Why pay stubs were opened
 
-- `POST /api/paystub/getZip`
-- `GET /api/paystub/test-email`
-- `POST /api/paystub/save-stub`
-- `POST /api/paystub/templates`
-- `GET /api/paystub/payment-intent`
-- `GET /api/paystub/new`
-- Any future route under `/api/paystub` unless explicitly reviewed and
-  allowlisted.
+The calculation no longer comes from the inherited code. It comes from
+`services/tax-engine`:
 
-Blocked W-2 routes:
+- Federal income tax: IRS Publication 15-T percentage method for automated
+  payroll systems, rule packs for 2024 to 2027, selected by the date the wages
+  are paid. Supported Form W-4 inputs: filing status, Step 2 checkbox, Step 3
+  credits (children and other dependents), Step 4(c) extra withholding.
+- Social Security and Medicare: year's wage base, Additional Medicare above
+  $200,000, both tracked on a year-to-date ledger that restarts each calendar
+  year, including the pay period in which a limit is crossed.
+- State income tax: one module per state with dated rule packs. State
+  disability, paid-leave and unemployment contributions, and local taxes, are
+  separate dated rule sets.
+- Amounts are exact decimals in integer cents; rounding happens once, at the
+  end of each tax.
+
+Evidence in this repository:
+
+- `npm test` (`node --test tests/*.test.js tests/states/*.test.js`,
+  1,322 tests on 2026-11-29), including hand-worked federal figures for the
+  2026-to-2027 switch and the wage-base crossing
+  (`tests/paystub-service.test.js`), per-state vectors (`tests/states/`), and
+  the payment and file-name rules (`tests/tax-certification-containment.test.js`).
+- `tests/pdf-transparency.test.js`: a document never names another company's
+  payroll software, carries no hidden text, and prints who prepared it.
+- Sources for every rule pack are listed in the pack itself and summarised in
+  `docs/certification/`.
+
+## Known limits of the open pay-stub product
+
+State them to customers and do not describe the product as certified by a tax
+agency: no agency certifies pay-stub software.
+
+1. 2027 federal tables are built from the official 2027 inflation figures and
+   checked against the IRS early-release draft of Publication 15-T (2027). The
+   final publication must be compared when the IRS issues it (prior years:
+   early to mid December).
+2. Some state packs rest on secondary official sources or hand-applied
+   formulas and are marked in `docs/certification/states/`: WI and VT
+   (provisional), GA, NC, ND, NY, OH, MN, MI, DC, plus 2027 packs that carry
+   2026 figures forward until the state publishes.
+3. Form W-4 Step 4(a) other income and Step 4(b) deductions are not collected.
+4. Every deduction typed on the form is taken after tax. Pre-tax deductions
+   (for example traditional 401(k) or Section 125 premiums) are not modelled.
+5. Only the employee's share of each tax is shown.
+6. `POST /getZip` renders the documents again on each call; there is no stored
+   calculation receipt yet, so a rule correction deployed between two
+   downloads changes the second download.
+7. American Samoa uses the federal method as an approximation; the Northern
+   Mariana Islands wage and salary tax is not implemented.
+
+## What stays closed
+
+W-2 routes:
 
 - `GET /api/w2-wizard/payment-intent`
 - `POST /api/w2-wizard/preview`
@@ -38,18 +85,18 @@ Blocked W-2 routes:
 - `GET /api/w2-wizard/efile/:id`
 - `GET /api/w2-wizard/prefill-from-paystubs`
 - Any future route under `/api/w2-wizard` unless explicitly reviewed and
-  allowlisted.
-- Every route in the currently unmounted legacy `routes/w2.js` router.
+  allowlisted. `GET /api/w2-wizard/my-w2s` (the customer's own history) stays
+  available.
+- Every route in the unmounted legacy `routes/w2.js` router.
 
-Blocked sales/export paths:
+Sales and export paths:
 
 - `POST /api/subscription/checkout` (billing portal access and cancellation
   remain available to existing customers).
-- Direct static requests for known generated W-2, paystub, PDF, ZIP, and
-  preview filename families.
+- Direct requests for generated W-2 files, and for pay-stub files written
+  before 2026-11-29, whose names could be guessed.
 
-All blocked API responses use HTTP 503 and
-`application/problem+json` with code
+Blocked API responses use HTTP 503 and `application/problem+json` with code
 `TAX_PRODUCT_CERTIFICATION_REQUIRED`. They contain no success flag, payment
 secret, calculation, preview, file path, or artifact result.
 
@@ -62,9 +109,15 @@ block was removed. Administrative identity bootstrap and recovery must use a
 separately reviewed, auditable control-plane procedure; application boot must
 never create or reset a privileged credential.
 
-## Removal criteria
+## Criteria for reopening the W-2 products
 
-Do not remove this containment until all of the following are evidenced:
+Items 1, 2 and 7 are met for pay stubs by the engine described above. Item 6
+is met for price and release, not yet for a stored calculation receipt. Items
+3, 4 and 5 are not started for tax year 2026 (new box 12 codes, boxes 14a and
+14b, and the changed EFW2 record layouts), and the pay-stub prefill in
+`routes/w2-wizard.js` still reads figures by position from the old
+calculation and must be rewritten to read `tax_summary`. Do not open any W-2
+route until all of the following are evidenced:
 
 1. Federal income-tax withholding implements the applicable 2026 Publication
    15-T method, all supported Form W-4 inputs, pay frequencies, and a declared
@@ -83,8 +136,9 @@ Do not remove this containment until all of the following are evidenced:
    replayable, and tied to the same certified calculation receipt.
 7. Independent official-source golden and adversarial vectors pass in CI.
 
-## Regression command
+## Regression commands
 
 ```sh
 npm run test:tax-containment
+node --test tests/*.test.js tests/states/*.test.js
 ```

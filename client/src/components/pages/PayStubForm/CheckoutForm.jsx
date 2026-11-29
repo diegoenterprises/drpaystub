@@ -57,12 +57,22 @@ const CheckoutForm = ({ paystubId, template, secret, amount }) => {
               setOpen(true);
             } else {
               ev.complete("success");
+              let paid = paymentIntent.status === "succeeded";
               if (paymentIntent.status === "requires_action") {
-                const { error } = await stripe.confirmCardPayment(secret);
+                const { error, paymentIntent: confirmed } = await stripe.confirmCardPayment(secret);
                 if (error) {
                   setMessage(error.message);
                   setOpen(true);
+                } else {
+                  paid = Boolean(confirmed && confirmed.status === "succeeded");
                 }
+              }
+              if (paid) {
+                let base = REACT_APP_FRONTEND_URL_LOCAL;
+                if (REACT_APP_MODE === "live") {
+                  base = REACT_APP_FRONTEND_URL_LIVE;
+                }
+                window.location = `${base}paystubs/success/${paystubId}?template=${template}`;
               }
             }
           });

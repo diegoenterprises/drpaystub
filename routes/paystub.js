@@ -10,7 +10,18 @@ const { logo: watermark } = require("../config/logo");
 const path = require("path");
 const fs = require("fs");
 const PDFDocument = require("pdfkit");
-const { upload, zipFiles } = require("../utils");
+const { zipFiles } = require("../utils");
+const { safeImageUpload } = require("../middlewares/safeImageUpload");
+const { COMPANY_LOGO_DIRECTORY, companyLogoPath } = require("../services/company-logo");
+
+// Company logo for the stub: PNG or JPEG only, stored outside the public folder.
+const companyLogoUpload = safeImageUpload({
+  field: "company_image",
+  directory: COMPANY_LOGO_DIRECTORY,
+  prefix: "company-logo",
+  maxBytes: 2 * 1024 * 1024,
+  types: ["png", "jpeg"],
+});
 const {
   createHighResImage,
   generateSecurePDF,
@@ -240,8 +251,9 @@ router.post("/getZip", async (req, res, next) => {
         city: company_city,
         zipCode: companyZipCode,
       }),
-      company_image:
-        company_image && `/${company_image.originalname}`,
+      // The old HTML templates took a logo URL; the page is drawn directly now.
+      company_image: null,
+      company_logo_path: companyLogoPath(company_image),
       company_phone,
       company_ein,
       hourly_rate,
@@ -593,7 +605,7 @@ router.get("/ytd-profiles", async (req, res) => {
   }
 });
 
-router.post("/save-stub", upload.single("company_image"), async (req, res) => {
+router.post("/save-stub", companyLogoUpload, async (req, res) => {
   try {
     let parsedRequestBody;
     try {
@@ -619,7 +631,11 @@ router.post("/save-stub", upload.single("company_image"), async (req, res) => {
     delete parsedRequestBody.freeAccess;
     delete parsedRequestBody.paidVia;
 
-    const company_image = req.file || null;
+    // Only the stored file name is kept with the request (never a server path,
+    // never anything the browser sent about the file).
+    const company_image = req.file
+      ? { filename: req.file.filename, mimetype: req.file.mimetype, size: req.file.size }
+      : null;
     parsedRequestBody.company_image = company_image;
 
     let errors = getPaystubDTO(parsedRequestBody);
@@ -746,8 +762,9 @@ router.post("/templates", async (req, res) => {
         city: company_city,
         zipCode: companyZipCode,
       }),
-      company_image:
-        company_image && `/${company_image.originalname}`,
+      // The old HTML templates took a logo URL; the page is drawn directly now.
+      company_image: null,
+      company_logo_path: companyLogoPath(company_image),
       company_phone,
       company_ein,
       hourly_rate,

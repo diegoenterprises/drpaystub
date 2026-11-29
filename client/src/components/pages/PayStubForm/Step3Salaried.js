@@ -23,7 +23,6 @@ import {
   getHolidays,
   holidays,
 } from "../../../HelperFunctions/holiday";
-import { isValidObjectId } from "mongoose";
 
 const format1 = "DD /MMM/ YYYY";
 
@@ -39,6 +38,18 @@ const calcDate = (date, payPeriod, unit = "subtract") => {
     _date = moment(initialDate)[unit](7, "days");
   } else if (payPeriod == "Bi-Weekly") {
     _date = moment(initialDate)[unit](14, "days");
+  } else if (payPeriod == "Semi-Monthly") {
+    // Semi-monthly periods end on the 15th and on the last day of the month.
+    const m = moment(initialDate);
+    if (unit === "add") {
+      if (m.date() < 15) _date = m.clone().date(15);
+      else if (m.date() < m.daysInMonth()) _date = m.clone().endOf("month").startOf("day");
+      else _date = m.clone().add(1, "month").date(15);
+    } else if (m.date() > 15) {
+      _date = m.clone().date(15);
+    } else {
+      _date = m.clone().subtract(1, "month").endOf("month").startOf("day");
+    }
   } else if (payPeriod == "Monthly") {
     _date = moment(initialDate)[unit](1, "months");
   } else if (payPeriod == "Quaterly") {
@@ -205,12 +216,11 @@ function Step3(props) {
   const handleAnnualSalary = (e) => {
     setAnnualSalary(e.target.value);
   };
+  // "$60,000.50" -> "60000.50" (digits and one decimal point are kept).
   const getValue = (value) => {
-    var reg = new RegExp("^[0-9]+$");
-    return value
-      .split("")
-      .filter((el) => reg.test(el))
-      .join("");
+    const cleaned = String(value || "").replace(/[^0-9.]/g, "");
+    const [whole, ...rest] = cleaned.split(".");
+    return rest.length ? `${whole}.${rest.join("").slice(0, 2)}` : whole;
   };
   const [payDate, setPayDate] = useState([new Date()]);
   const [checkNumbers, setCheckNumbers] = useState([new Date()]);
@@ -237,7 +247,15 @@ function Step3(props) {
     let startingDate = moment(startDate);
     return new Array(dates.length).fill(null).reduce((acc, date, index) => {
       let endingDate = acc[acc.length - 1];
-      acc.push(calcDate(endingDate || startingDate, props.payFrequency, "add"));
+      // The first period ends one period after the day before it starts
+      // (start Nov 9, bi-weekly -> ends Nov 22); later periods follow on.
+      acc.push(
+        calcDate(
+          endingDate || moment(startingDate).subtract(1, "day"),
+          props.payFrequency,
+          "add"
+        )
+      );
       return acc;
     }, []);
   };
@@ -343,8 +361,8 @@ function Step3(props) {
           <option value="Bi-Weekly">
             Bi-Weekly (ex: every other Wednesday)
           </option>
+          <option value="Semi-Monthly">Semi-Monthly (ex: 15th and last day)</option>
           <option value="Monthly">Monthly (ex: 1st of month only)</option>
-          {/* <option value= 'Semi-Monthly'>Semi-Monthly (ex: 1st of month only)</option> */}
 
           <option value="Quaterly">Quarterly</option>
           <option value="Semi-Anually">Semi-Annually</option>
@@ -414,7 +432,8 @@ function Step3(props) {
                 />
 
                 <span className="paydate-label">
-                  Paydate - {getPayDate(selectDate)}
+                  Paydate - {getPayDate(selectDate)} &middot;{" "}
+                  {moment(getPayDate(selectDate, "DD/MM/YYYY"), "DD/MM/YYYY").year()} tax rules
                 </span>
               </div>
 
@@ -444,7 +463,7 @@ function Step3(props) {
       </Typography>
       <br />
       <FormGroup style={{ display: "flex", justifyContent: "space-between" }}>
-        <Typography>Was This Employee Hired In 2026?</Typography>
+        <Typography>Was This Employee Hired In {moment(startDate).year()}?</Typography>
         <FormControlLabel
           control={
             <Switch
@@ -461,7 +480,7 @@ function Step3(props) {
       {state.checkedB ? (
         <div className="form-group" style={{ width: "100%" }}>
           <label htmlFor="employeeHireDate">
-            Employee hire Date in {new Date().getFullYear()}{" "}
+            Employee hire Date in {moment(startDate).year()}{" "}
             <span className="text-muted">(Optional)</span>
           </label>
           <br />
@@ -589,6 +608,7 @@ function Step3(props) {
                         // value={addition.currentAmount}
                         placeholder="enter amount in USD"
                         type="number"
+                        step="0.01"
                         ref={register}
                         // onChange={e => props.handleAdditionsChange(e, idx, 'currentAmount')}
 
@@ -610,6 +630,7 @@ function Step3(props) {
                         // value={addition.ytdAmount}
                         placeholder="enter amount in USD"
                         type="number"
+                        step="0.01"
                         // onChange={e => props.handleAdditionsChange(e, idx, 'ytdAmount')}
 
                         onChange={(e) =>
@@ -719,6 +740,7 @@ function Step3(props) {
                         // value={addition.currentAmount}
                         placeholder="enter amount in USD"
                         type="number"
+                        step="0.01"
                         // onChange={e => props.handleAdditionsChange(e, idx, 'currentAmount')}
                         onChange={(e) =>
                           updateDeduction(e.target.value, "amount", idx)
@@ -738,6 +760,7 @@ function Step3(props) {
                         // value={addition.ytdAmount}
                         placeholder="enter amount in USD"
                         type="number"
+                        step="0.01"
                         // onChange={e => props.handleAdditionsChange(e, idx, 'ytdAmount')}
                         onChange={(e) =>
                           updateDeduction(e.target.value, "ytdAmount", idx)
@@ -841,6 +864,7 @@ function Step3(props) {
                         // value={addition.currentAmount}
                         placeholder="enter amount in USD"
                         type="number"
+                        step="0.01"
                         ref={register}
                         // onChange={e => props.handleAdditionsChange(e, idx, 'currentAmount')}
                         onChange={(e) =>

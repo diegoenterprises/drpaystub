@@ -41,8 +41,17 @@ function Step1(props) {
   const resolver = useYupValidationResolver(validationSchema);
   const { handleSubmit, register, errors, setValue } = useForm({ resolver });
   const onSubmit = (data) => {
+    // The county of the work location (from the address lookup) is used for
+    // county-level payroll taxes. Only the county name is sent.
+    let company_county = "";
+    try {
+      const verified = JSON.parse(props.content.company_address_verified || "{}");
+      company_county = verified.county || "";
+    } catch (e) {
+      company_county = "";
+    }
     props.changeStep(2);
-    props.step1Fn(data);
+    props.step1Fn({ ...data, company_county });
   };
 
   const handleCompanyAddressSelect = (place) => {

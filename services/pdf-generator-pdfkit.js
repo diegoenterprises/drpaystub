@@ -4,6 +4,8 @@ const path = require("path");
 const crypto = require("crypto");
 const sharp = require("sharp");
 const QRCode = require("qrcode");
+const { detectImageType } = require("../middlewares/safeImageUpload");
+const { readCompanyLogo } = require("./company-logo");
 
 // ─── Saurellius Logo (SVG → PNG buffer, cached at module load) ──────────────
 var _logoBuffer = null;
@@ -146,11 +148,23 @@ function drawPaystub(doc, params, template, qrBuffer) {
   // SECTION 1: EARNINGS STATEMENT
   // ══════════════════════════════════════════════════════════════
 
+  // Company logo uploaded on Step 1 (optional), then the company name beside it.
+  var nameX = L;
+  var companyLogo = readCompanyLogo(params.company_logo_path);
+  if (companyLogo) {
+    try {
+      doc.image(companyLogo, L, 16, { fit: [46, 38], align: "center", valign: "center" });
+      nameX = L + 54;
+    } catch (e) {
+      nameX = L; // an image PDFKit cannot draw is left out
+    }
+  }
+
   // Company name (italic bold, top-left)
   doc.font("Helvetica-BoldOblique").fontSize(15).fillColor(BLACK);
-  doc.text(params.company_name || "Company", L, 24, { lineBreak: false });
+  doc.text(fitLabel(doc, params.company_name || "Company", 300 - nameX - 10), nameX, 24, { lineBreak: false });
   doc.font("Helvetica-Oblique").fontSize(9).fillColor(BLACK);
-  doc.text(params.state || "", L, 42, { lineBreak: false });
+  doc.text(params.state || "", nameX, 42, { lineBreak: false });
 
   // "Earnings Statement" title (right of center)
   doc.font("Helvetica-Bold").fontSize(19).fillColor(BLACK);
@@ -197,7 +211,7 @@ function drawPaystub(doc, params, template, qrBuffer) {
   ey += 13;
   // The withholding basis actually used for this statement (filing status and
   // dependents, state, rule year), supplied by the tax engine.
-  var withholdingLines = Array.isArray(params.withholding_lines) ? params.withholding_lines.slice(0, 3) : [];
+  var withholdingLines = Array.isArray(params.withholding_lines) ? params.withholding_lines.slice(0, 4) : [];
   if (withholdingLines.length > 0) {
     doc.text("Exemptions/Allowances:", L, ey, { lineBreak: false });
     ey += 12;
@@ -308,16 +322,44 @@ function drawPaystub(doc, params, template, qrBuffer) {
   doc.text("Other Benefits and Information", RX + 5, rty + 5, { lineBreak: false });
   doc.text("Amount", RX + RW - 42, rty + 5, { lineBreak: false });
 
-  box(RX, rty + TH, RW, TH, WHITE, BORDER_CLR, 0.3);
-  doc.font("Helvetica-Bold").fontSize(8).fillColor(BLACK);
-  doc.text("Important Notes", RX + 5, rty + TH + 5, { lineBreak: false });
+  // Benefits entered on the form (title and amount), one row each.
+  var benefitLabels = Array.isArray(params.benefits_labels) ? params.benefits_labels : [];
+  var benefitAmounts = Array.isArray(params.benefits_amount) ? params.benefits_amount : [];
+  var benefitRows = [];
+  benefitLabels.forEach(function(label, i) {
+    if (String(label || "").trim() !== "" || String(benefitAmounts[i] || "").trim() !== "") {
+      benefitRows.push([String(label || "Benefit"), benefitAmounts[i]]);
+    }
+  });
+  var MAX_BENEFIT_ROWS = 6;
+  if (benefitRows.length > MAX_BENEFIT_ROWS) {
+    // Keep the table inside its box: the last row totals whatever did not fit.
+    var shown = benefitRows.slice(0, MAX_BENEFIT_ROWS - 1);
+    var restTotal = benefitRows.slice(MAX_BENEFIT_ROWS - 1).reduce(function(sum, row) {
+      return sum + (parseFloat(row[1]) || 0);
+    }, 0);
+    shown.push(["Other benefits (" + (benefitRows.length - shown.length) + ")", restTotal]);
+    benefitRows = shown;
+  }
+  var bty = rty + TH;
+  benefitRows.forEach(function(row) {
+    box(RX, bty, RW, TR, WHITE, BORDER_CLR, 0.3);
+    doc.font("Helvetica").fontSize(8).fillColor(BLACK);
+    doc.text(fitLabel(doc, row[0], RW - 62), RX + 5, bty + 4, { lineBreak: false });
+    doc.text(fmt$(row[1] || "0"), RX + RW - 56, bty + 4, { width: 51, align: "right", lineBreak: false });
+    bty += TR;
+  });
 
-  // Notes area
-  var notesH = TR * 5;
-  box(RX, rty + TH * 2, RW, notesH, WHITE, BORDER_CLR, 0.3);
+  box(RX, bty, RW, TH, WHITE, BORDER_CLR, 0.3);
+  doc.font("Helvetica-Bold").fontSize(8).fillColor(BLACK);
+  doc.text("Important Notes", RX + 5, bty + 5, { lineBreak: false });
+
+  // Notes area (shrinks as benefit rows are added, never below two rows)
+  var notesH = TR * Math.max(2, 5 - benefitRows.length);
+  box(RX, bty + TH, RW, notesH, WHITE, BORDER_CLR, 0.3);
   if (params.company_notes) {
     doc.font("Helvetica").fontSize(7).fillColor(GRAY);
-    doc.text(params.company_notes, RX + 5, rty + TH * 2 + 5, { width: RW - 10 });
+    doc.text(params.company_notes, RX + 5, bty + TH + 5, { width: RW - 10, height: notesH - 8, ellipsis: true });
   }
 
   // Copyright text (vertical, right edge)
@@ -512,18 +554,16 @@ function drawPaystub(doc, params, template, qrBuffer) {
   doc.text(fitLabel(doc, "AUTHORIZED SIGNATURE" + (params.manager ? " (" + params.manager + ")" : ""), 150), 348, y + 18, { lineBreak: false });
   doc.text("VOID AFTER 180 DAYS", 348, y + 28, { lineBreak: false });
 
-  // Signature image (if provided — supports base64 data URL from signature pad or file path)
+  // Signature drawn on the signature pad (a PNG or JPEG data URL). A file path
+  // is never accepted here: this value comes from the browser.
   if (params.sign) {
     try {
       var sigData = params.sign;
-      if (typeof sigData === "string" && sigData.startsWith("data:image")) {
-        var base64 = sigData.split(",")[1];
-        if (base64) {
-          var sigBuffer = Buffer.from(base64, "base64");
+      if (typeof sigData === "string" && /^data:image\/(?:png|jpeg);base64,/.test(sigData)) {
+        var sigBuffer = Buffer.from(sigData.slice(sigData.indexOf(",") + 1), "base64");
+        if (detectImageType(sigBuffer, ["png", "jpeg"])) {
           doc.image(sigBuffer, 340, y - 6, { width: 120, height: 24 });
         }
-      } else if (typeof sigData === "string" && fs.existsSync(sigData)) {
-        doc.image(sigData, 340, y - 6, { width: 120, height: 24 });
       }
     } catch (e) { /* signature not available, skip */ }
   }
