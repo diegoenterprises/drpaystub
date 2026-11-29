@@ -87,17 +87,73 @@ function normalizeProfile(profile) {
     const parsed = Number.parseInt(value, 10);
     return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 20) : 0;
   };
+  const toCents = (value) =>
+    Number.isSafeInteger(value) && value > 0 ? value : 0;
+  const county = (value) => {
+    const text = String(value ?? "").trim();
+    if (!text) return "";
+    return /\b(county|city|parish|borough)\b/i.test(text) ? text : `${text} County`;
+  };
   return {
     stateCode,
     stateName: STATE_NAMES[stateCode],
     workStateCode,
+    // An independent contractor is paid gross: no income tax, Social Security,
+    // Medicare or state payroll contributions are withheld from the payment.
+    isContractor: profile.workerType === "contractor",
     filingStatus: profile.filingStatus,
     payFrequency: profile.payFrequency,
     payPeriodsPerYear: PAY_FREQUENCIES[profile.payFrequency],
     dependents: toCount(profile.dependents),
+    otherDependents: toCount(profile.otherDependents),
     age65OrBlindCount: toCount(profile.age65OrBlindCount),
+    // Form W-4 Step 2 (two jobs, or married filing jointly and both work).
+    w4Step2Checked: profile.w4Step2Checked === true,
+    // Form W-4 Step 4(c): extra federal withholding each pay period.
+    extraFederalWithholdingCents: toCents(profile.extraFederalWithholdingCents),
     homeLocality: String(profile.homeLocality ?? "").trim(),
     workLocality: String(profile.workLocality ?? "").trim(),
+    homeCounty: county(profile.homeCounty),
+    workCounty: county(profile.workCounty),
+  };
+}
+
+// States whose own withholding formula adds a tax that depends on the county
+// of residence (Maryland local income tax, Indiana county income tax).
+const COUNTY_KEYED_STATES = Object.freeze(["MD", "IN"]);
+
+function contractorPeriod(profile, period, priorYtd) {
+  const grossCents = requireCents(period.grossCents, "grossCents");
+  const federal = resolveFederal(period.paymentDate);
+  return {
+    paymentDate: period.paymentDate,
+    grossCents,
+    taxes: {
+      federalIncomeTaxCents: 0,
+      territorialIncomeTaxCents: 0,
+      territorialIncomeTaxLabel: null,
+      socialSecurityCents: 0,
+      medicareCents: 0,
+      additionalMedicareCents: 0,
+      stateIncomeTaxCents: 0,
+      statePayroll: [],
+      local: [],
+    },
+    totalTaxCents: 0,
+    ytd: { ...priorYtd, grossCents: priorYtd.grossCents + grossCents, byCode: { ...priorYtd.byCode } },
+    rules: {
+      federal: {
+        taxYear: federal.pack.taxYear,
+        status: federal.resolution.status,
+        exact: federal.resolution.exact,
+        socialSecurityWageBaseCents: federal.pack.fica.socialSecurityWageBaseCents,
+      },
+      state: { stateCode: profile.stateCode, status: "official", exact: true, appliedTaxYear: null, appliedEffectiveFrom: null },
+    },
+    w4: null,
+    isContractor: true,
+    notes: ["Independent contractor: no tax is withheld from this payment."],
+    assumptions: [],
   };
 }
 
@@ -108,6 +164,7 @@ function normalizeProfile(profile) {
  * @param {object} priorYtd accumulator for earlier payments in the same calendar year
  */
 function calculatePeriod(profile, period, priorYtd) {
+  if (profile.isContractor) return contractorPeriod(profile, period, priorYtd);
   const grossCents = requireCents(period.grossCents, "grossCents");
   const paymentDate = period.paymentDate;
   const federal = resolveFederal(paymentDate);
@@ -123,7 +180,10 @@ function calculatePeriod(profile, period, priorYtd) {
   const annualizedCents = grossCents * profile.payPeriodsPerYear;
   const step3 = pack.w4.step3;
   const withinStep3Limit = annualizedCents <= step3.incomeLimitCents[w4FilingStatus];
-  const step3CreditsCents = withinStep3Limit ? profile.dependents * step3.qualifyingChildCents : 0;
+  const step3CreditsCents = withinStep3Limit
+    ? profile.dependents * step3.qualifyingChildCents +
+      profile.otherDependents * step3.otherDependentCents
+    : 0;
   const married = profile.filingStatus === "marriedJoint" || profile.filingStatus === "marriedSeparate";
   const step4DeductionsCents =
     profile.age65OrBlindCount *
@@ -141,11 +201,11 @@ function calculatePeriod(profile, period, priorYtd) {
       w4: {
         version: pack.taxYear,
         filingStatus: w4FilingStatus,
-        step2Checked: false,
+        step2Checked: profile.w4Step2Checked,
         step3CreditsCents,
         step4OtherIncomeCents: 0,
         step4DeductionsCents,
-        step4AdditionalWithholdingCents: 0,
+        step4AdditionalWithholdingCents: profile.extraFederalWithholdingCents,
         exempt: false,
       },
     }).employeeFederalIncomeTaxWithheldCents;
@@ -178,7 +238,10 @@ function calculatePeriod(profile, period, priorYtd) {
       age65OrBlindCount: profile.age65OrBlindCount,
       federalWithholdingCents: incomeTaxByFederalMethodCents,
       ytdWagesCents: priorYtd.grossCents,
-      residentLocality: profile.homeLocality,
+      residentLocality:
+        COUNTY_KEYED_STATES.includes(profile.stateCode) && profile.homeCounty
+          ? profile.homeCounty
+          : profile.homeLocality,
       workLocality: profile.workLocality,
     });
     stateIncomeTaxCents = stateResult.withholdingCents;
@@ -216,8 +279,8 @@ function calculatePeriod(profile, period, priorYtd) {
       paymentDate,
       payPeriodsPerYear: profile.payPeriodsPerYear,
       periodWagesCents: grossCents,
-      work: { stateCode: profile.workStateCode, locality: profile.workLocality },
-      home: { stateCode: profile.stateCode, locality: profile.homeLocality },
+      work: { stateCode: profile.workStateCode, localities: [profile.workLocality, profile.workCounty] },
+      home: { stateCode: profile.stateCode, localities: [profile.homeLocality, profile.homeCounty] },
       isFirstPaymentOfMonth: period.isFirstPaymentOfMonth !== false,
       priorYtd: priorYtd.byCode,
     })
@@ -283,7 +346,14 @@ function calculatePeriod(profile, period, priorYtd) {
         appliedEffectiveFrom: state.resolution.appliedEffectiveFrom || null,
       },
     },
-    w4: { filingStatus: w4FilingStatus, step3CreditsCents, step4DeductionsCents },
+    w4: {
+      filingStatus: w4FilingStatus,
+      step2Checked: profile.w4Step2Checked,
+      step3CreditsCents,
+      step4DeductionsCents,
+      step4AdditionalWithholdingCents: profile.extraFederalWithholdingCents,
+    },
+    isContractor: false,
     notes: [...new Set(notes)],
     assumptions: [...new Set(assumptions)],
   };

@@ -45,11 +45,18 @@ function selectVersion(jurisdiction, paymentDate) {
   return { version: versions[versions.length - 1], status: "carried-forward" };
 }
 
+// A place may carry several names for the same spot (city and county); a
+// jurisdiction matches when any of them is one of its names.
+function placeNames(place) {
+  const names = Array.isArray(place.localities) ? place.localities : [place.locality];
+  return names.map(normalizePlace).filter(Boolean);
+}
+
 function matchesPlace(entry, place) {
   return (
     Boolean(place) &&
     place.stateCode === entry.jurisdiction.stateCode &&
-    entry.names.has(normalizePlace(place.locality))
+    placeNames(place).some((name) => entry.names.has(name))
   );
 }
 
@@ -60,7 +67,7 @@ function percentAmount(wagesCents, rate) {
 /**
  * @param {object} input
  *   paymentDate, payPeriodsPerYear, periodWagesCents,
- *   work: { stateCode, locality }, home: { stateCode, locality },
+ *   work / home: { stateCode, locality } or { stateCode, localities: [city, county] },
  *   isFirstPaymentOfMonth: boolean,
  *   priorYtd: { [code]: { wagesCents, amountCents } }
  * @returns {Array<{code,label,withholdingCents,rate,basis,status}>}

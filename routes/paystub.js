@@ -301,7 +301,8 @@ router.post("/getZip", async (req, res, next) => {
       };
       let start_date = startDate;
       if (index !== 0) {
-        start_date = moment(pay_dates[index - 1], "DD/MM/YYYY").format(
+        // A period starts the day after the previous one ended.
+        start_date = moment(pay_dates[index - 1], "DD/MM/YYYY").add(1, "day").format(
           "MM/DD/YYYY"
         );
       }
@@ -804,7 +805,8 @@ router.post("/templates", async (req, res) => {
       };
       let start_date = startDate;
       if (index !== 0) {
-        start_date = moment(pay_dates[index - 1], "DD/MM/YYYY").format(
+        // A period starts the day after the previous one ended.
+        start_date = moment(pay_dates[index - 1], "DD/MM/YYYY").add(1, "day").format(
           "MM/DD/YYYY"
         );
       }
@@ -837,6 +839,8 @@ router.post("/templates", async (req, res) => {
 
     res.json({
       templates: response,
+      // Plain figures and the rule years applied to each stub, for the preview screen.
+      taxSummary: series.map((item) => item.tax_summary),
       success: true,
     });
   } catch (e) {

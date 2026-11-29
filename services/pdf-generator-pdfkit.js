@@ -65,6 +65,16 @@ function generateDocumentHash(params) {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+// Shortens a label so it never runs into the next column (current font).
+function fitLabel(doc, text, maxWidth) {
+  var label = String(text === undefined || text === null ? "" : text);
+  if (doc.widthOfString(label) <= maxWidth) return label;
+  while (label.length > 1 && doc.widthOfString(label + "...") > maxWidth) {
+    label = label.slice(0, -1);
+  }
+  return label.replace(/\s+$/, "") + "...";
+}
+
 function fmt$(val) {
   const n = parseFloat(val);
   if (isNaN(n)) return "$0.00";
@@ -173,7 +183,7 @@ function drawPaystub(doc, params, template, qrBuffer) {
   doc.fillColor(BLACK).text(params.startDate || "", 410, py, { lineBreak: false });
   py += 15;
   doc.fillColor(GRAY).text("Period Ending:", 300, py, { lineBreak: false });
-  doc.fillColor(BLACK).text(params.actualPayDate || "", 410, py, { lineBreak: false });
+  doc.fillColor(BLACK).text(params.endDate || params.pay_date || params.actualPayDate || "", 410, py, { lineBreak: false });
   py += 15;
   doc.fillColor(GRAY).text("Pay date:", 300, py, { lineBreak: false });
   doc.fillColor(BLACK).text(params.actualPayDate || params.date || "", 410, py, { lineBreak: false });
@@ -183,15 +193,19 @@ function drawPaystub(doc, params, template, qrBuffer) {
   doc.font("Helvetica").fontSize(9).fillColor(BLACK);
   doc.text("SSN: " + (params.ssid || "XXX-XX-XXXX"), L, ey, { lineBreak: false });
   ey += 13;
-  doc.text("Taxable Marital Status: " + (params.maritial_status || "Single Taxpayers"), L, ey, { lineBreak: false });
+  doc.text("Taxable Marital Status: " + (params.filing_status_label || params.maritial_status || ""), L, ey, { lineBreak: false });
   ey += 13;
-  doc.text("Exemptions/Allowances:", L, ey, { lineBreak: false });
-  ey += 12;
-  doc.text("Federal: 12.00", L + 10, ey, { lineBreak: false });
-  ey += 11;
-  doc.text("State: 4.00", L + 10, ey, { lineBreak: false });
-  ey += 11;
-  doc.text("Medicare: 1.45", L + 10, ey, { lineBreak: false });
+  // The withholding basis actually used for this statement (filing status and
+  // dependents, state, rule year), supplied by the tax engine.
+  var withholdingLines = Array.isArray(params.withholding_lines) ? params.withholding_lines.slice(0, 3) : [];
+  if (withholdingLines.length > 0) {
+    doc.text("Exemptions/Allowances:", L, ey, { lineBreak: false });
+    ey += 12;
+    withholdingLines.forEach(function(line, lineIndex) {
+      doc.text(fitLabel(doc, line, 250), L + 10, ey, { lineBreak: false });
+      ey += 11;
+    });
+  }
 
   // Employee name + state (right-center)
   doc.font("Helvetica-Bold").fontSize(13).fillColor(BLACK);
@@ -236,13 +250,17 @@ function drawPaystub(doc, params, template, qrBuffer) {
   earningsLabels.forEach(function(label, i) {
     box(LT, y, LW, TR, WHITE, BORDER_CLR, 0.3);
     doc.font("Helvetica").fontSize(8).fillColor(BLACK);
-    doc.text(label, c0, y + 4, { lineBreak: false });
-    if (params.hourly_rate) {
+    doc.text(fitLabel(doc, label, c1 - c0 - 4), c0, y + 4, { lineBreak: false });
+    if (params.hourly_rate && i === 0) {
       doc.text(String(params.hourly_rate), c1, y + 4, { lineBreak: false });
       doc.text(String(params.hours_worked || ""), c2, y + 4, { lineBreak: false });
     }
     doc.text(fmt$(incomeArr[i] || incomeArr[0]), c3, y + 4, { lineBreak: false });
-    doc.text(fmt$(params.ytd_gross || incomeArr[i] || incomeArr[0]), c4, y + 4, { lineBreak: false });
+    // Each earnings line shows its own year-to-date amount.
+    var lineYtd = Array.isArray(params.income_ytd) && params.income_ytd[i] !== undefined
+      ? params.income_ytd[i]
+      : (params.ytd_gross || incomeArr[i] || incomeArr[0]);
+    doc.text(fmt$(lineYtd), c4, y + 4, { lineBreak: false });
     y += TR;
   });
 
@@ -269,7 +287,7 @@ function drawPaystub(doc, params, template, qrBuffer) {
   dedLabels.forEach(function(label, i) {
     box(LT, y, LW, TR, WHITE, BORDER_CLR, 0.3);
     doc.font("Helvetica").fontSize(8).fillColor(BLACK);
-    doc.text(label, c1, y + 4, { lineBreak: false });
+    doc.text(fitLabel(doc, label, c3 - c1 - 4), c1, y + 4, { lineBreak: false });
     doc.text("-" + fmt$(dedCurrent[i] || "0"), c3, y + 4, { lineBreak: false });
     doc.text("-" + fmt$(dedYtd[i] || "0"), c4, y + 4, { lineBreak: false });
     y += TR;
@@ -312,7 +330,9 @@ function drawPaystub(doc, params, template, qrBuffer) {
   doc.save();
   doc.rotate(90, { origin: [R + 10, 340] });
   doc.font("Helvetica-Bold").fontSize(7).fillColor(BLACK);
-  doc.text("\u25BC TEAR HERE", R + 7, 340, { lineBreak: false });
+  doc.text("TEAR HERE", R + 7, 349, { lineBreak: false });
+  // Downward-pointing marker drawn as a shape (the built-in font has no such glyph).
+  doc.moveTo(R + 7, 340).lineTo(R + 13, 340).lineTo(R + 10, 345.5).closePath().fill(BLACK);
   doc.restore();
 
   // ══════════════════════════════════════════════════════════════
@@ -489,8 +509,8 @@ function drawPaystub(doc, params, template, qrBuffer) {
   // Authorized signature line
   doc.moveTo(330, y + 14).lineTo(R - 8, y + 14).lineWidth(0.7).strokeColor(DARK_LINE).stroke();
   doc.font("Helvetica").fontSize(7).fillColor(GRAY);
-  doc.text("AUTHORIZED SIGNATURE ()", 348, y + 18, { lineBreak: false });
-  doc.text("VOID AFTER 90 DAYS", 348, y + 28, { lineBreak: false });
+  doc.text(fitLabel(doc, "AUTHORIZED SIGNATURE" + (params.manager ? " (" + params.manager + ")" : ""), 150), 348, y + 18, { lineBreak: false });
+  doc.text("VOID AFTER 180 DAYS", 348, y + 28, { lineBreak: false });
 
   // Signature image (if provided — supports base64 data URL from signature pad or file path)
   if (params.sign) {

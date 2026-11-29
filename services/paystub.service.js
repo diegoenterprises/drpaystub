@@ -59,6 +59,13 @@ const MARITAL_STATUS = {
   "Head of Household": "headOfHousehold",
 };
 
+const FILING_STATUS_LABEL = {
+  single: "Single",
+  marriedJoint: "Married filing jointly",
+  marriedSeparate: "Married filing separately",
+  headOfHousehold: "Head of household",
+};
+
 const MAX_LABEL_LENGTH = 26;
 
 function formatNumber(number) {
@@ -208,6 +215,46 @@ function stateIncomeTaxLabel(stateCode) {
   return `${stateCode} State Income Tax`;
 }
 
+/** County recorded by the address lookup ("Montgomery County"), if any. */
+function verifiedCounty(value) {
+  if (!value) return "";
+  try {
+    const parsed = typeof value === "string" ? JSON.parse(value) : value;
+    return parsed && typeof parsed.county === "string" ? parsed.county.trim() : "";
+  } catch (error) {
+    return "";
+  }
+}
+
+/**
+ * The three short lines printed under "Exemptions/Allowances": the federal
+ * withholding basis, the state, and the rule year, exactly as computed.
+ */
+function withholdingLines(result, filingStatus, stateCode) {
+  if (result.isContractor) {
+    return ["Independent contractor (Form 1099-NEC)", "No tax withheld from this payment"];
+  }
+  const w4 = result.w4 || {};
+  const federalParts = [FILING_STATUS_LABEL[filingStatus]];
+  if (w4.step2Checked) federalParts.push("two jobs");
+  if (w4.step3CreditsCents > 0) federalParts.push(`credits $${(w4.step3CreditsCents / 100).toFixed(0)}`);
+  if (w4.step4AdditionalWithholdingCents > 0) {
+    federalParts.push(`extra $${(w4.step4AdditionalWithholdingCents / 100).toFixed(2)}`);
+  }
+  const stateName = STATE_NAMES[stateCode] || stateCode;
+  const titleCase = stateName === "WASHINGTON DC"
+    ? "District of Columbia"
+    : stateName.toLowerCase().replace(/\b[a-z]/g, (letter) => letter.toUpperCase()).replace(/\bUs\b/, "US");
+  const stateLine = result.rules.state.appliedTaxYear === null && !result.taxes.territorialIncomeTaxLabel
+    ? `State: ${titleCase} (no wage income tax)`
+    : `State: ${titleCase}`;
+  return [
+    `Federal: ${federalParts.join(", ")}`,
+    stateLine,
+    `Tax rules: ${result.rules.federal.taxYear}`,
+  ];
+}
+
 function itemKey(text) {
   return String(text || "").trim().toLowerCase();
 }
@@ -219,13 +266,20 @@ function itemKey(text) {
  * A line with no typed YTD that appears on every stub of the batch is treated
  * as recurring and assumed to have been paid in the earlier periods too.
  */
-function buildItemHistory(stubs, field, priorPeriodCount) {
+function buildItemHistory(stubs, field, priorPeriodCount, honorTypedYtd) {
   const totalsByKey = new Map();
   for (const stub of stubs) {
     for (const row of stub[field]) {
       const key = itemKey(row.label);
       if (!totalsByKey.has(key)) {
-        totalsByKey.set(key, { occurrences: 0, firstAmountCents: row.amountCents, typedYtdCents: row.ytdCents, running: 0 });
+        totalsByKey.set(key, {
+          occurrences: 0,
+          firstAmountCents: row.amountCents,
+          // A typed year-to-date amount describes the year of the first stub
+          // only; a later calendar year starts again from zero.
+          typedYtdCents: honorTypedYtd ? row.ytdCents : 0,
+          running: 0,
+        });
       }
       totalsByKey.get(key).occurrences += 1;
     }
@@ -299,15 +353,22 @@ function buildPaystubSeries(stored) {
     return { index, payDate, periodEnd, paymentDate, regularCents: Math.max(0, regularCents), additions, deductions, benefits, grossCents };
   });
 
+  const isContractor = String(stored.worker_type || "").trim().toLowerCase() === "contractor";
   const profile = {
     state: stateCode,
     workState: normalizeStateKey(stored.company_state) || stateCode,
+    workerType: isContractor ? "contractor" : "employee",
     filingStatus,
     payFrequency: frequency,
     dependents: stored.noOfDependants,
+    otherDependents: stored.w4_other_dependents,
     age65OrBlindCount: stored.blindExemptions,
+    w4Step2Checked: stored.w4_multiple_jobs === true || stored.w4_multiple_jobs === "true",
+    extraFederalWithholdingCents: Math.max(0, toCents(stored.w4_extra_withholding)),
     homeLocality: stored.employee_city || "",
     workLocality: stored.company_city || "",
+    homeCounty: stored.employee_county || verifiedCounty(stored.employee_address_verified),
+    workCounty: stored.company_county || verifiedCounty(stored.company_address_verified),
   };
 
   // 2. Rebuild each calendar year's ledger: the pay periods that came before
@@ -335,8 +396,9 @@ function buildPaystubSeries(stored) {
       cursor = previousPayDate(cursor, frequency);
     }
 
-    const priorAdditions = buildItemHistory(yearStubs, "additions", priorDates.length);
-    const priorDeductions = buildItemHistory(yearStubs, "deductions", priorDates.length);
+    const honorTypedYtd = year === years[0];
+    const priorAdditions = buildItemHistory(yearStubs, "additions", priorDates.length, honorTypedYtd);
+    const priorDeductions = buildItemHistory(yearStubs, "deductions", priorDates.length, honorTypedYtd);
     const priorAdditionsTotalCents = [...priorAdditions.values()].reduce((sum, cents) => sum + cents, 0);
 
     const ledgerPeriods = priorDates.map((paymentDate, position) => {
@@ -371,7 +433,8 @@ function buildPaystubSeries(stored) {
         const key = itemKey(row.label);
         const running = (runningAdditions.get(key) || 0) + row.amountCents;
         runningAdditions.set(key, running);
-        const prior = priorDates.length > 0 ? priorAdditions.get(key) || 0 : Math.max(0, row.ytdCents - row.amountCents);
+        const typedPrior = honorTypedYtd ? Math.max(0, row.ytdCents - row.amountCents) : 0;
+        const prior = priorDates.length > 0 ? priorAdditions.get(key) || 0 : typedPrior;
         earningsLabels.push(row.label);
         income.push(centsToString(row.amountCents));
         incomeYtd.push(centsToString(prior + running));
@@ -380,14 +443,18 @@ function buildPaystubSeries(stored) {
       const lines = [];
       const taxes = result.taxes;
       const ytd = result.ytd;
-      if (taxes.territorialIncomeTaxLabel) {
+      if (result.isContractor) {
+        // Nothing is withheld from an independent contractor's payment.
+      } else if (taxes.territorialIncomeTaxLabel) {
         lines.push([taxes.territorialIncomeTaxLabel, taxes.territorialIncomeTaxCents, ytd.federalIncomeTaxCents]);
       } else if (stateCode !== "PR") {
         lines.push(["Federal Income Tax", taxes.federalIncomeTaxCents, ytd.federalIncomeTaxCents]);
       }
-      lines.push(["Social Security", taxes.socialSecurityCents, ytd.socialSecurityCents]);
-      lines.push(["Medicare", taxes.medicareCents, ytd.medicareCents]);
-      const stateHasIncomeTax = result.rules.state.appliedTaxYear !== null;
+      if (!result.isContractor) {
+        lines.push(["Social Security", taxes.socialSecurityCents, ytd.socialSecurityCents]);
+        lines.push(["Medicare", taxes.medicareCents, ytd.medicareCents]);
+      }
+      const stateHasIncomeTax = !result.isContractor && result.rules.state.appliedTaxYear !== null;
       if (stateHasIncomeTax) {
         lines.push([stateIncomeTaxLabel(stateCode), taxes.stateIncomeTaxCents, ytd.stateIncomeTaxCents]);
       }
@@ -406,7 +473,8 @@ function buildPaystubSeries(stored) {
         const key = itemKey(row.label);
         const running = (runningDeductions.get(key) || 0) + row.amountCents;
         runningDeductions.set(key, running);
-        const prior = priorDates.length > 0 ? priorDeductions.get(key) || 0 : Math.max(0, row.ytdCents - row.amountCents);
+        const typedPrior = honorTypedYtd ? Math.max(0, row.ytdCents - row.amountCents) : 0;
+        const prior = priorDates.length > 0 ? priorDeductions.get(key) || 0 : typedPrior;
         lines.push([row.label, row.amountCents, prior + running]);
       }
 
@@ -451,6 +519,8 @@ function buildPaystubSeries(stored) {
         net_pay: centsToString(netPayCents),
         net_pay_english: toWords.convert(netPayCents / 100),
         maritial_status: stored.maritial_status,
+        filing_status_label: result.isContractor ? "Independent contractor" : FILING_STATUS_LABEL[filingStatus],
+        withholding_lines: withholdingLines(result, filingStatus, stateCode),
         random_number: `${Math.floor(100000 + Math.random() * 900000)}`,
         // Structured figures (integer cents) for programmatic consumers.
         tax_summary: {
@@ -470,6 +540,9 @@ function buildPaystubSeries(stored) {
             medicareCents: ytd.medicareCents,
             stateIncomeTaxCents: ytd.stateIncomeTaxCents,
           },
+          periodEnd: stub.periodEnd,
+          workerType: result.isContractor ? "contractor" : "employee",
+          netPayCents,
           rules: result.rules,
           notes: result.notes,
           assumptions: result.assumptions,
