@@ -7,7 +7,6 @@ const { STRIPE_LIVE_KEY, STRIPE_TEST_KEY, STRIPE_MODE } = process.env;
 const stripeKey = STRIPE_MODE === "dev" ? STRIPE_TEST_KEY : STRIPE_LIVE_KEY;
 const stripe = require("stripe")(stripeKey);
 const { logo: watermark } = require("../config/logo");
-// Playwright-based rendering is handled in services/pdf-generator.js
 const path = require("path");
 const fs = require("fs");
 const PDFDocument = require("pdfkit");
@@ -22,6 +21,7 @@ const {
 const {
   getComputedString,
   generateParams,
+  buildPaystubSeries,
   convertDate,
   areDatesEqual,
   PAY_FREQUENCY,
@@ -33,8 +33,12 @@ const {
 const { sendEmail, sendPaystubPDFs } = require("../services/email.service");
 const jwt = require("jsonwebtoken");
 
+const crypto = require("crypto");
+const mongoose = require("mongoose");
 const Paystub = require("../models/Paystub");
 const { User } = require("../models/user");
+const auth = require("../middlewares/auth");
+const roleCheck = require("../middlewares/roleCheck");
 const {
   createTaxProductGate,
 } = require("../middlewares/taxCertificationContainment");
@@ -43,6 +47,8 @@ const {
 // uncertified. The only allowlisted surface is authenticated, read-only
 // history metadata at GET /ytd-profiles.
 router.use(createTaxProductGate("paystub"));
+
+const TOTAL_TEMPLATES = 21;
 
 // Helper: extract userId from JWT if present (no auth required)
 function optionalUserId(req) {
@@ -56,6 +62,67 @@ function optionalUserId(req) {
   } catch { return null; }
 }
 
+// ─── Purchase rules (server-authoritative) ───────────────────────────────────
+// The price is fixed here, never taken from the browser: $20.00 per pay stub.
+const PRICE_PER_DOCUMENT_CENTS = 2000;
+
+function expectedAmountCents(paystub) {
+  const payDates = (paystub && paystub.params && paystub.params.pay_dates) || [];
+  return PRICE_PER_DOCUMENT_CENTS * Math.max(1, Array.isArray(payDates) ? payDates.length : 1);
+}
+
+async function findPaystub(paystubId) {
+  if (!paystubId || !mongoose.Types.ObjectId.isValid(String(paystubId))) return null;
+  return Paystub.findById(paystubId);
+}
+
+async function isAdminUser(userId) {
+  if (!userId) return false;
+  try {
+    const user = await User.findById(userId).select("role").lean();
+    return Boolean(user && user.role === "admin");
+  } catch (err) {
+    return false;
+  }
+}
+
+function couponMatches(code) {
+  const expected = process.env.PAYSTUB_COUPON_CODE || "";
+  if (!expected || typeof code !== "string") return false;
+  const a = crypto.createHash("sha256").update(code.trim()).digest();
+  const b = crypto.createHash("sha256").update(expected.trim()).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Decides whether the final documents for a paystub may be produced:
+ * already paid, granted free by an administrator or coupon, or a Stripe
+ * payment that succeeded for at least the server-computed price.
+ */
+async function verifyEntitlement(paystub, userId) {
+  const params = paystub.params || {};
+  if (params.paymentStatus === "success") return { ok: true, via: "paid" };
+  if (params.freeAccess && params.freeAccess.granted === true) {
+    return { ok: true, via: params.freeAccess.reason || "free" };
+  }
+  if (await isAdminUser(userId)) return { ok: true, via: "admin" };
+  if (params.paymentIntentId) {
+    const intent = await stripe.paymentIntents.retrieve(params.paymentIntentId);
+    const paidEnough =
+      intent &&
+      intent.status === "succeeded" &&
+      Number(intent.amount_received || 0) >= expectedAmountCents(paystub) &&
+      intent.metadata &&
+      intent.metadata.paystubId === String(paystub._id);
+    if (paidEnough) return { ok: true, via: "stripe", paymentIntentId: intent.id };
+  }
+  return { ok: false };
+}
+
+function unguessableToken() {
+  return crypto.randomBytes(16).toString("hex");
+}
+
 const createImage = async (imageFilePath, paramsOrHtml, template) => {
   const outputPath = `./public/${imageFilePath}`;
   await createHighResImage(outputPath, paramsOrHtml, template);
@@ -63,14 +130,35 @@ const createImage = async (imageFilePath, paramsOrHtml, template) => {
 
 router.post("/getZip", async (req, res, next) => {
   try {
-    const { paystubId, template } = req.body;
+    const { paystubId } = req.body;
+    const template = Number.parseInt(req.body.template, 10);
+    if (!Number.isInteger(template) || template < 1 || template > TOTAL_TEMPLATES) {
+      return res.status(400).json({ success: false, message: "Unknown template." });
+    }
 
-    const paystub = await Paystub.findById(paystubId);
+    const paystub = await findPaystub(paystubId);
+    if (!paystub) {
+      return res.status(404).json({ success: false, message: "Pay stub request not found." });
+    }
     const params_old = paystub.params;
 
-    // Link userId from JWT if paystub doesn't have one yet
+    // The final documents are produced only for a paid (or explicitly free) request.
     const jwtUserId = optionalUserId(req);
-    const updateFields = { "params.paymentStatus": "success", "params.template": template };
+    const entitlement = await verifyEntitlement(paystub, jwtUserId);
+    if (!entitlement.ok) {
+      return res.status(402).json({
+        success: false,
+        code: "PAYMENT_REQUIRED",
+        message: "Payment has not been completed for this request.",
+      });
+    }
+
+    // Link userId from JWT if paystub doesn't have one yet
+    const updateFields = {
+      "params.paymentStatus": "success",
+      "params.template": template,
+      "params.paidVia": entitlement.via,
+    };
     if (jwtUserId && !paystub.params?.userId) {
       updateFields["params.userId"] = jwtUserId;
     }
@@ -200,47 +288,16 @@ router.post("/getZip", async (req, res, next) => {
     let response = [];
     let index = 0;
     const passwordDetails = [];
+    const series = buildPaystubSeries(params_old);
 
     // loop start from here
     var filename = "";
     for await (const payDate of pay_dates) {
-      let _income;
-      if (employment_status === EMPLOYMENT_STATUS.Salary) {
-        _income = formatNumber(
-          (parseFloat(annual_salary) / 365) * parseInt(days)
-        );
-      } else if (employment_status === EMPLOYMENT_STATUS.Hourly) {
-        _income = formatNumber(
-          parseFloat(hourly_rate) * parseFloat(hours_worked[index])
-        );
-      } else {
-        throw new Error("Invalid Employment Status");
-      }
-
+      // Taxes, net pay and year-to-date figures for this pay date (computed for
+      // the whole request at once so year-to-date limits carry across stubs).
       params = {
         ...params,
-        ...generateParams({
-          additions: (additions || []).filter((el) =>
-            areDatesEqual(convertDate(el.payDate), convertDate(payDate))
-          ),
-          deductions: (deductions || []).filter((el) =>
-            areDatesEqual(convertDate(el.payDate), convertDate(payDate))
-          ),
-          otherBenefits: (otherBenefits || []).filter((el) =>
-            areDatesEqual(convertDate(el.payDate), convertDate(payDate))
-          ),
-          income: _income,
-          state: employee_state,
-          maritial_status,
-          employee_hiring_date: EmployeeHiredIn2021
-            ? convertDate(hire_date)
-            : null,
-          pay_date: convertDate(payDate),
-          days,
-          check_number: check_numbers[index],
-          company_city: company_city || "",
-          employee_city: employee_city || "",
-        }),
+        ...series[index],
       };
       let start_date = startDate;
       if (index !== 0) {
@@ -271,8 +328,10 @@ router.post("/getZip", async (req, res, next) => {
       const getTemplate = new Promise(async (res, rej) => {
         let name = company_name.split(" ").join("-").toLowerCase();
         const date = new Date();
-        const unique = Math.floor(10000 + Math.random() * 90000);
-        filename = `${name}-payroll-${
+        // The download name must not be guessable: it is the only thing
+        // standing between the public folder and someone else's document.
+        const unique = unguessableToken();
+        filename = `${name.replace(/[^a-z0-9-]+/g, "") || "employer"}-payroll-${
           date.getMonth() + 1
         }-${date.getFullYear()}-${unique}`;
 
@@ -289,7 +348,8 @@ router.post("/getZip", async (req, res, next) => {
         let pdfFilename = `${filename}-${template}.pdf`;
         let pdfFilePath = `public/${pdfFilename}`;
 
-        // Snappt-hardened PDF generation with metadata, text layer, permissions + user password
+        // Final document: same visible statement as the preview, password-protected,
+        // with metadata that names Saurellius as the software that produced it.
         const pdfParams = {
           ...params,
           _generationTimestamp: Date.now(),
@@ -329,14 +389,17 @@ router.post("/getZip", async (req, res, next) => {
       success: true,
     });
   } catch (error) {
-    return res.json({
+    console.error("[getZip] Error:", error.message);
+    return res.status(error.status || 500).json({
+      success: false,
+      code: error.code,
       message: error.message,
     });
   }
 });
 
-// ─── Test Email Endpoint (full diagnostic) ───────────────────────────────────
-router.get("/test-email", async (req, res) => {
+// ─── Test Email Endpoint (administrators only) ───────────────────────────────
+router.get("/test-email", auth(), roleCheck("admin"), async (req, res) => {
   const testTo = req.query.to;
   if (!testTo) return res.json({ error: "Provide ?to=email@example.com" });
   try {
@@ -530,50 +593,86 @@ router.get("/ytd-profiles", async (req, res) => {
 });
 
 router.post("/save-stub", upload.single("company_image"), async (req, res) => {
-  const parsedRequestBody = JSON.parse(req.body.params);
+  try {
+    let parsedRequestBody;
+    try {
+      parsedRequestBody = JSON.parse(req.body.params);
+    } catch (parseError) {
+      return res.status(400).json({ status: false, message: "The request could not be read. Please go back and try again." });
+    }
+    if (!parsedRequestBody || typeof parsedRequestBody !== "object" || Array.isArray(parsedRequestBody)) {
+      return res.status(400).json({ status: false, message: "The request could not be read. Please go back and try again." });
+    }
 
-  // Link paystub to authenticated user (JWT is authoritative, localStorage fallback)
-  const jwtUserId = optionalUserId(req);
-  if (jwtUserId) {
-    parsedRequestBody.userId = jwtUserId;
-  } else if (!parsedRequestBody.userId) {
-    parsedRequestBody.userId = null;
-  }
+    // Link paystub to authenticated user (JWT is authoritative, localStorage fallback)
+    const jwtUserId = optionalUserId(req);
+    if (jwtUserId) {
+      parsedRequestBody.userId = jwtUserId;
+    } else if (!parsedRequestBody.userId) {
+      parsedRequestBody.userId = null;
+    }
 
-  const company_image = req.file || null;
-  parsedRequestBody.company_image = company_image;
+    // Purchase state is decided by the server only.
+    parsedRequestBody.paymentStatus = "draft";
+    delete parsedRequestBody.paymentIntentId;
+    delete parsedRequestBody.freeAccess;
+    delete parsedRequestBody.paidVia;
 
-  let errors = getPaystubDTO(parsedRequestBody);
+    const company_image = req.file || null;
+    parsedRequestBody.company_image = company_image;
 
-  if (Object.keys(errors).length) {
-    return res.json({
-      message: errors,
-      status: false,
+    let errors = getPaystubDTO(parsedRequestBody);
+
+    if (Object.keys(errors).length) {
+      return res.json({
+        message: errors,
+        status: false,
+      });
+    }
+
+    // Run the full calculation once so a bad pay date, pay frequency or a
+    // negative net pay is reported now instead of on the preview screen.
+    try {
+      buildPaystubSeries(parsedRequestBody);
+    } catch (calcError) {
+      return res.json({ status: false, message: calcError.message });
+    }
+
+    const paystub = await Paystub.create({
+      params: parsedRequestBody
     });
-  }
-  const paystub = await Paystub.create({
-    params: parsedRequestBody
-  });
 
-  // Track subscription usage (fire-and-forget)
-  if (jwtUserId) {
-    User.findById(jwtUserId).then((u) => {
-      if (u?.subscription?.status === "active" && u.subscription.plan !== "free") {
-        User.findByIdAndUpdate(jwtUserId, {
-          $inc: { "monthlyUsage.paystubsCreated": 1 },
-        }).catch(() => {});
-      }
-    }).catch(() => {});
-  }
+    // Track subscription usage (fire-and-forget)
+    if (jwtUserId) {
+      User.findById(jwtUserId).then((u) => {
+        if (u?.subscription?.status === "active" && u.subscription.plan !== "free") {
+          User.findByIdAndUpdate(jwtUserId, {
+            $inc: { "monthlyUsage.paystubsCreated": 1 },
+          }).catch(() => {});
+        }
+      }).catch(() => {});
+    }
 
-  return res.json({ status: true, paystub });
+    return res.json({ status: true, paystub });
+  } catch (error) {
+    console.error("[save-stub] Error:", error.message);
+    return res.status(500).json({ status: false, message: "The pay stub could not be saved. Please try again." });
+  }
 });
 
 router.post("/templates", async (req, res) => {
+  let template;
   try {
-    const { paystubId, template } = req.body;
+    const { paystubId } = req.body;
+    template = Number.parseInt(req.body.template, 10);
+    if (!Number.isInteger(template) || template < 1 || template > TOTAL_TEMPLATES) {
+      return res.status(400).json({ success: false, message: "Unknown template." });
+    }
 
-    const paystub = await Paystub.findById(paystubId);
+    const paystub = await findPaystub(paystubId);
+    if (!paystub) {
+      return res.status(404).json({ success: false, message: "Pay stub request not found." });
+    }
     const params_old = paystub.params;
 
     const {
@@ -692,47 +791,16 @@ router.post("/templates", async (req, res) => {
 
     let response = [];
     let index = 0;
+    const series = buildPaystubSeries(params_old);
 
     // loop start from here
 
     for await (const payDate of pay_dates) {
-      let _income;
-      if (employment_status === EMPLOYMENT_STATUS.Salary) {
-        _income = formatNumber(
-          (parseFloat(annual_salary) / 365) * parseInt(days)
-        );
-      } else if (employment_status === EMPLOYMENT_STATUS.Hourly) {
-        _income = formatNumber(
-          parseFloat(hourly_rate) * parseFloat(hours_worked[index])
-        );
-      } else {
-        throw new Error("Invalid Employment Status");
-      }
-
+      // Taxes, net pay and year-to-date figures for this pay date (computed for
+      // the whole request at once so year-to-date limits carry across stubs).
       params = {
         ...params,
-        ...generateParams({
-          additions: (additions || []).filter((el) =>
-            areDatesEqual(convertDate(el.payDate), convertDate(payDate))
-          ),
-          deductions: (deductions || []).filter((el) =>
-            areDatesEqual(convertDate(el.payDate), convertDate(payDate))
-          ),
-          otherBenefits: (otherBenefits || []).filter((el) =>
-            areDatesEqual(convertDate(el.payDate), convertDate(payDate))
-          ),
-          income: _income,
-          state: employee_state,
-          maritial_status,
-          employee_hiring_date: EmployeeHiredIn2021
-            ? convertDate(hire_date)
-            : null,
-          pay_date: convertDate(payDate),
-          days,
-          check_number: check_numbers[index],
-          company_city: company_city || "",
-          employee_city: employee_city || "",
-        }),
+        ...series[index],
       };
       let start_date = startDate;
       if (index !== 0) {
@@ -752,7 +820,7 @@ router.post("/templates", async (req, res) => {
         params.hours_worked = hours_worked[index];
       }
 
-      let watemarkImageFilePath = `paystub-${Date.now()}-${template}.pdf`;
+      let watemarkImageFilePath = `stub-preview-${unguessableToken()}-${template}.pdf`;
 
       for (let i = 0; i < 5; i++) {
         await createImage(watemarkImageFilePath, params, template);
@@ -780,23 +848,40 @@ router.post("/templates", async (req, res) => {
   }
 });
 
-router.get("/payment-intent", async (req, res, next) => {
+router.get("/payment-intent", async (req, res) => {
   try {
-    const basePrice = 2000; // $20.00 in cents
-    const discount = req.query.discount === "100" ? 1 : 0;
-    const rawAmount = parseInt(req.query.amount, 10);
-    const finalAmount = discount ? 0 : (rawAmount > 0 ? rawAmount * 100 : basePrice);
+    const paystub = await findPaystub(req.query.paystubId);
+    if (!paystub) {
+      return res.status(404).json({ error: "Pay stub request not found.", secret: null, free: false });
+    }
+    const userId = optionalUserId(req);
 
-    if (finalAmount === 0) {
+    // Already paid, granted free, or requested by an administrator.
+    const entitlement = await verifyEntitlement(paystub, userId);
+    if (entitlement.ok) {
       return res.json({ secret: "free_owner_access", free: true });
+    }
+
+    const amount = expectedAmountCents(paystub);
+
+    // Reuse the open payment for this request instead of creating a new one
+    // every time the preview screen is opened.
+    if (paystub.params.paymentIntentId) {
+      try {
+        const existing = await stripe.paymentIntents.retrieve(paystub.params.paymentIntentId);
+        const reusable = ["requires_payment_method", "requires_confirmation", "requires_action"];
+        if (existing && existing.amount === amount && reusable.includes(existing.status)) {
+          return res.json({ secret: existing.client_secret, free: false, amount: amount / 100 });
+        }
+      } catch (lookupErr) {
+        console.error("[Stripe] Existing payment lookup error:", lookupErr.message);
+      }
     }
 
     // Look up Stripe customer for logged-in user
     let stripeCustomerId = null;
-    const userId = optionalUserId(req);
     if (userId) {
       try {
-        const { User } = require("../models/user");
         const dbUser = await User.findById(userId).select("stripeCustomerId email firstName lastName").lean();
         if (dbUser?.stripeCustomerId) {
           stripeCustomerId = dbUser.stripeCustomerId;
@@ -816,424 +901,47 @@ router.get("/payment-intent", async (req, res, next) => {
       }
     }
 
-    console.log("[Stripe] Creating payment intent for $" + (finalAmount / 100).toFixed(2) + (stripeCustomerId ? ` (customer: ${stripeCustomerId})` : " (guest)"));
+    console.log("[Stripe] Creating payment intent for $" + (amount / 100).toFixed(2) + (stripeCustomerId ? ` (customer: ${stripeCustomerId})` : " (guest)"));
     const intentParams = {
-      amount: finalAmount,
+      amount,
       currency: "usd",
       payment_method_types: ["card"],
       statement_descriptor_suffix: "Saurellius",
+      metadata: {
+        paystubId: String(paystub._id),
+        documents: String(amount / PRICE_PER_DOCUMENT_CENTS),
+      },
     };
     if (stripeCustomerId) {
       intentParams.customer = stripeCustomerId;
     }
     const paymentIntent = await stripe.paymentIntents.create(intentParams);
+    await Paystub.findByIdAndUpdate(paystub._id, { "params.paymentIntentId": paymentIntent.id });
     console.log("[Stripe] Payment intent created:", paymentIntent.id);
-    return res.json({ secret: paymentIntent.client_secret, free: false });
+    return res.json({ secret: paymentIntent.client_secret, free: false, amount: amount / 100 });
   } catch (err) {
     console.error("[Stripe] Payment intent error:", err.message);
     return res.status(500).json({ error: err.message, secret: null, free: false });
   }
 });
 
-router.get("/new", async (req, res, next) => {
-  const parsedRequestBodyOld2 = {
-    company_name: "Esferasoft",
-    company_address: "Plot f5-f6",
-    company_address_2: "Phase 8",
-    company_city: "Mohali",
-    company_state: "CALIFORNIA",
-    companyZipCode: "45210",
-    company_phone: "88727172",
-    company_ein: "21-8778524",
-    emailAddress: "company@yopmail.com",
-    employment_status: "Salary",
-    employee_name: "Esfera company",
-    employee_address: "#2116",
-    employee_address_2: "Sector 71 ",
-    employee_city: "Mohali",
-    employee_state: "CALIFORNIA",
-    employeeZipCode: "16005",
-    employee_Id: "12345",
-    maritial_status: "Single Taxpayers",
-    noOfDependants: "2",
-    blindExemptions: "3",
-    ssid: "XXX-XX-1234",
-    annual_salary: "5000",
-    pay_frequency: "Semi-Anually",
-    check_number: "123123",
-    currentAmount: "400",
-    ytdAmount: "1200",
-    description2: "Tuition",
-    payDate3: "apply-to-all",
-    ytdAmount2: "1200",
-    check_numbers: ["123412", "123123"],
-    pay_dates: ["19/08/2022", "19/02/2022"],
-    hire_date: "27/02/2023",
-    EmployeeHiredIn2021: false,
-    additions: [
-      {
-        description: "Overtime",
-        amount: "900",
-        payDate: "19/08/2022",
-        ytdAmount: "1000",
-      },
-      {
-        description: "Overtime",
-        amount: "900",
-        payDate: "19/02/2022",
-        ytdAmount: "1000",
-      },
-      {
-        description: "Fruits",
-        amount: "400",
-        payDate: "19/08/2022",
-        ytdAmount: "1200",
-      },
-      {
-        description: "Fruits",
-        amount: "400",
-        payDate: "19/02/2022",
-        ytdAmount: "1200",
-      },
-    ],
-    deductions: [
-      {
-        description: "Tuition",
-        amount: "200",
-        payDate: "19/08/2022",
-        ytdAmount: "1200",
-      },
-      {
-        description: "Tuition",
-        amount: "200",
-        payDate: "19/02/2022",
-        ytdAmount: "1200",
-      },
-    ],
-    company_notes: "Yo yo yo yo",
-  };
-
-  const parsedRequestBodyOld = {
-    company_name: "Raftu",
-    company_address: "#13",
-    company_address_2: "Babu school",
-    company_city: "Mohali",
-    company_state: "",
-    companyZipCode: "",
-    company_phone: "123441232",
-    company_ein: "33-3412312",
-    emailAddress: "coco@yopmail.com",
-    employment_status: "Hourly",
-    employee_name: "Akhil sharma",
-    employee_address: "#145,",
-    employee_address_2: "Phase 8 ",
-    employee_city: "Punjab",
-    employee_state: "IOWA",
-    employeeZipCode: "12121",
-    employee_Id: "123123",
-    maritial_status: "Single Taxpayers",
-    noOfDependants: "",
-    blindExemptions: "",
-    ssid: "XXX-XX-1234",
-    hourly_rate: "20",
-    pay_frequency: "Weekly",
-    hours_worked_per_payPeriod: "12",
-    check_number: "321123",
-    pay_dates: ["21/02/2023", "14/02/2023"],
-    hire_date: "28/02/2023",
-    EmployeeHiredIn2021: false,
-    additions: [],
-    deductions: [],
-    check_numbers: ["123123", "321123"],
-    hours_worked: ["12", "31"],
-  };
-
-  const parsedRequestBody = {
-    company_name: "VVV",
-    company_address: "",
-    company_address_2: "",
-    company_city: "",
-    company_state: "KANSAS",
-    companyZipCode: "",
-    company_phone: "",
-    company_ein: "",
-    emailAddress: "vikarm@yopmail.com",
-    bankNumber: "",
-    routingNumber: "",
-    manager: "",
-    employment_status: "Hourly",
-    employee_name: "ACME SUPPLIES CORP",
-    employee_address: "475 KNAPP AVENUE",
-    employee_address_2: "",
-    employee_city: "",
-    employee_state: "LOUISIANA",
-    employeeZipCode: "",
-    employee_Id: "",
-    maritial_status: "Single Taxpayers",
-    noOfDependants: "",
-    blindExemptions: "",
-    ssid: "XXX-XX-1221",
-    hourly_rate: "11",
-    pay_frequency: "Daily",
-    hours_worked_per_payPeriod: "",
-    check_number: "123",
-    pay_dates: ["09/03/2023"],
-    actual_pay_dates: ["14/03/2023"],
-    startDate: "12/03/2023",
-    hire_date: "10/03/2023",
-    EmployeeHiredIn2021: false,
-    additions: [],
-    deductions: [],
-    otherBenefits: [],
-    check_numbers: ["123"],
-    hours_worked: ["11"],
-    company_notes: "ii",
-    bank_name: "Axis Bank",
-    bank_street_address: "Kaithal Road",
-    bank_city: "Pehowa",
-    bank_state: "Chandigarh",
-    bank_zip: "90192",
-    sign: "data:image/png;base64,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",
-  };
-
-  const {
-    ssid,
-    maritial_status,
-    employee_Id,
-    employment_status,
-    employee_name,
-    employee_address,
-    employee_address_2,
-    employee_city,
-    employee_state,
-    employeeZipCode,
-    hourly_rate,
-    hours_worked,
-    annual_salary,
-    pay_frequency,
-    EmployeeHiredIn2021,
-    company_name,
-    company_phone,
-    company_ein,
-    company_address,
-    company_address_2,
-    company_city,
-    company_state,
-    companyZipCode,
-    hire_date,
-    pay_dates,
-    check_numbers,
-    additions,
-    deductions,
-    company_notes,
-    bankNumber,
-    routingNumber,
-    manager,
-    otherBenefits,
-    sign,
-    bank_name,
-    bank_street_address,
-    bank_city,
-    bank_state,
-    bank_zip,
-    startDate,
-    actual_pay_dates,
-  } = parsedRequestBody;
-
-  // const company_image = req.file || null;
-
-  let errors = getPaystubDTO(parsedRequestBody);
-
-  if (Object.keys(errors).length) {
-    return res.json({
-      errors,
-      success: false,
+// A coupon is checked here, on the server, against PAYSTUB_COUPON_CODE.
+// When that setting is empty, coupons are switched off.
+router.post("/redeem-coupon", async (req, res) => {
+  try {
+    const paystub = await findPaystub(req.body.paystubId);
+    if (!paystub) return res.status(404).json({ free: false, message: "Pay stub request not found." });
+    if (!couponMatches(req.body.code)) {
+      return res.status(403).json({ free: false, message: "That code is not valid." });
+    }
+    await Paystub.findByIdAndUpdate(paystub._id, {
+      "params.freeAccess": { granted: true, reason: "coupon", at: new Date().toISOString() },
     });
+    return res.json({ free: true });
+  } catch (err) {
+    console.error("[Coupon] Error:", err.message);
+    return res.status(500).json({ free: false, message: "The code could not be checked. Please try again." });
   }
-
-  let days = PAY_FREQUENCY[pay_frequency];
-
-  let params = {
-    watermark,
-    state: employee_state,
-    ssid,
-    employee_Id,
-    employee_name,
-    employee_address: getComputedString({
-      address: employee_address,
-      address2: employee_address_2,
-      state: employee_state,
-      city: employee_city,
-      zipCode: employeeZipCode,
-    }),
-    company_name,
-    company_address: getComputedString({
-      address: company_address,
-      address2: company_address_2,
-      state: company_state,
-      city: company_city,
-      zipCode: companyZipCode,
-    }),
-    company_image: `http://localhost:5000/logo.png`,
-    company_phone,
-    company_ein,
-    hourly_rate,
-    hours_worked,
-    date: moment().format("MMMM D, YYYY"),
-    net_pay_english: "",
-    earnings_labels: [],
-    income: [],
-    deduction_labels: [],
-    deductions_current: [],
-    deduction_ytd: [],
-    ytd_gross: 0,
-    ytd_deductions: 0,
-    ytd_netPay: 0,
-    currentTotal: 0,
-    currentDeductions: 0,
-    net_pay: 0,
-    company_ein,
-    company_notes,
-    bankNumber: "123421",
-    routingNumber: "243222",
-    manager,
-    sign,
-    bank_name,
-    bank_street_address,
-    bank_city,
-    bank_state,
-    bank_zip,
-    startDate,
-  };
-
-  let ejsTempaltes = ["paystub-1.ejs"];
-  let fileContent = ejsTempaltes.map((el) =>
-    fs.readFileSync(path.join(__dirname, "../", "views", el), {
-      encoding: "utf-8",
-    })
-  );
-
-  let response = [];
-  let index = 0;
-  let pdfFiles = [];
-
-  // loop start from here
-
-  for await (const payDate of pay_dates) {
-    let _income;
-    if (employment_status === EMPLOYMENT_STATUS.Salary) {
-      _income = formatNumber(
-        (parseFloat(annual_salary) / 365) * parseInt(days)
-      );
-    } else if (employment_status === EMPLOYMENT_STATUS.Hourly) {
-      _income = formatNumber(
-        parseFloat(hourly_rate) * parseFloat(hours_worked[index])
-      );
-    } else {
-      throw new Error("Invalid Employment Status");
-    }
-
-    params = {
-      ...params,
-      ...generateParams({
-        additions: (additions || []).filter((el) =>
-          areDatesEqual(convertDate(el.payDate), convertDate(payDate))
-        ),
-        deductions: (deductions || []).filter((el) =>
-          areDatesEqual(convertDate(el.payDate), convertDate(payDate))
-        ),
-        otherBenefits: (otherBenefits || []).filter((el) =>
-          areDatesEqual(convertDate(el.payDate), convertDate(payDate))
-        ),
-        income: _income,
-        state: employee_state,
-        maritial_status,
-        employee_hiring_date: EmployeeHiredIn2021
-          ? convertDate(hire_date)
-          : null,
-        pay_date: convertDate(payDate),
-        days,
-        check_number: check_numbers[index],
-      }),
-    };
-    let start_date = startDate;
-    if (index !== 0) {
-      start_date = pay_dates[index - 1];
-    }
-    params.startDate = start_date;
-    params.actualPayDate = moment(actual_pay_dates[index], "DD/MM/YYYY").format(
-      "MM/DD/YYYY"
-    );
-    params.hourly_rate = null;
-    params.hours_worked = null;
-    params.net_pay_english =
-      "To use Apple Pay, you need to register with Apple all of your web domains that will show an Apple Pay butto";
-
-    if (employment_status === EMPLOYMENT_STATUS.Hourly) {
-      params.hourly_rate = hourly_rate;
-      params.hours_worked = hours_worked[index];
-    }
-    let template = await Promise.all(
-      fileContent.map((el, idx) => {
-        return new Promise(async (res, rej) => {
-          let markupWithWatermark = await ejs.render(el, params, {
-            async: true,
-          });
-
-          let watemarkImageFilePath = `paystub-${Date.now()}-${idx}.png`;
-
-          await nodeHtmlToImage({
-            output: `./public/${watemarkImageFilePath}`,
-            html: markupWithWatermark,
-            puppeteerArgs: {
-              headless: true,
-              args: ["--no-sandbox"],
-            },
-          });
-
-          let markupWithoutWatermark = await ejs.render(
-            el,
-            { ...params, watermark: null },
-            {
-              async: true,
-            }
-          );
-
-          let imageFilePath = `paystub-pdf-${Date.now()}-${idx}.png`;
-          await nodeHtmlToImage({
-            output: `./public/${imageFilePath}`,
-            html: markupWithoutWatermark,
-            puppeteerArgs: {
-              headless: true,
-              args: ["--no-sandbox"],
-            },
-          });
-
-          let pdfFilename = `paystub-${Date.now()}-${idx}.pdf`;
-          let pdfFilePath = `public/${pdfFilename}`;
-          const doc = new PDFDocument();
-          const stream = doc.pipe(fs.createWriteStream(pdfFilePath));
-
-          doc.image(
-            path.join(__dirname, "../", "public", imageFilePath),
-            0,
-            30,
-            { width: 600, height: 770 }
-          );
-          doc.end();
-
-          stream.on("finish", () => {
-            res({
-              image: watemarkImageFilePath,
-              pdf: pdfFilename,
-            });
-          });
-        });
-      })
-    );
-    index++;
-  }
-  res.render("paystub-3", params);
 });
 
 module.exports = router;

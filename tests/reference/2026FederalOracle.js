@@ -355,6 +355,24 @@ function aggregateW2(input) {
   if (result.box4SocialSecurityTaxWithheldCents > MAX_SOCIAL_SECURITY_TAX_CENTS) {
     throw new RangeError("Box 4 exceeds the 2026 employee Social Security maximum");
   }
+  if (
+    result.box5MedicareWagesTipsCents <
+    result.box3SocialSecurityWagesCents + result.box7SocialSecurityTipsCents
+  ) {
+    throw new RangeError("Box 5 is below Boxes 3 and 7 combined");
+  }
+  if (
+    result.box4SocialSecurityTaxWithheldCents > 0 &&
+    result.box3SocialSecurityWagesCents + result.box7SocialSecurityTipsCents === 0
+  ) {
+    throw new RangeError("Box 4 is positive without Social Security wages or tips");
+  }
+  if (
+    result.box6MedicareTaxWithheldCents > 0 &&
+    result.box5MedicareWagesTipsCents === 0
+  ) {
+    throw new RangeError("Box 6 is positive without Medicare wages and tips");
+  }
   return result;
 }
 

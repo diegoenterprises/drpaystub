@@ -1,0 +1,76 @@
+[
+  {
+    "timestamp": "2026-11-29T20:06:58.653Z",
+    "taxYear": 2026,
+    "audits": {
+      "ssWageBase": {
+        "field": "SS_WAGE_BASE",
+        "needsUpdate": false
+      },
+      "federal": {
+        "file": "federal-tax.json",
+        "needsUpdate": false,
+        "issues": []
+      },
+      "state": {
+        "file": "state-tax.json",
+        "needsUpdate": true,
+        "issues": [
+          "MICHIGAN: rate 4.05% vs expected 4.25%"
+        ]
+      },
+      "fica": {
+        "file": "other-taxes.json",
+        "needsUpdate": false,
+        "issues": []
+      },
+      "newTaxYear": {
+        "newYearAvailable": false
+      },
+      "ssaWageBase": {
+        "changed": false,
+        "error": "request to https://www.ssa.gov/oact/cola/cbb.html failed, reason: getaddrinfo ENOTFOUND www.ssa.gov"
+      }
+    },
+    "alerts": [
+      "State tax issues: MICHIGAN: rate 4.05% vs expected 4.25%"
+    ]
+  },
+  {
+    "timestamp": "2026-11-29T20:07:03.488Z",
+    "taxYear": 2026,
+    "audits": {
+      "ssWageBase": {
+        "field": "SS_WAGE_BASE",
+        "needsUpdate": false
+      },
+      "federal": {
+        "file": "federal-tax.json",
+        "needsUpdate": false,
+        "issues": []
+      },
+      "state": {
+        "file": "state-tax.json",
+        "needsUpdate": true,
+        "issues": [
+          "MICHIGAN: rate 4.05% vs expected 4.25%"
+        ]
+      },
+      "fica": {
+        "file": "other-taxes.json",
+        "needsUpdate": false,
+        "issues": []
+      },
+      "newTaxYear": {
+        "newYearAvailable": false
+      },
+      "ssaWageBase": {
+        "changed": false,
+        "error": "request to https://www.ssa.gov/oact/cola/cbb.html failed, reason: getaddrinfo ENOTFOUND www.ssa.gov"
+      }
+    },
+    "alerts": [
+      "State tax issues: MICHIGAN: rate 4.05% vs expected 4.25%"
+    ]
+  }
+]

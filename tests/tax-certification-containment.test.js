@@ -6,8 +6,8 @@ const path = require("node:path");
 const test = require("node:test");
 
 const {
+  ALLOWLISTS,
   ERROR_CODE,
-  READ_ONLY_ALLOWLISTS,
   blockUncertifiedCapability,
   blockUncertifiedGeneratedArtifact,
   createTaxProductGate,
@@ -24,6 +24,18 @@ const RESULT_FIELDS = [
   "pdfFile",
   "zipFile",
   "filename",
+];
+
+// The complete set of pay-stub operations that is open. Anything else that is
+// ever added to routes/paystub.js stays closed until it is listed here on purpose.
+const OPEN_PAYSTUB_ROUTES = [
+  "GET /ytd-profiles",
+  "POST /save-stub",
+  "POST /templates",
+  "GET /payment-intent",
+  "POST /redeem-coupon",
+  "POST /getZip",
+  "GET /test-email",
 ];
 
 function responseRecorder() {
@@ -62,6 +74,7 @@ function assertBlocked(result) {
   assert.equal(result.res.headers["Cache-Control"], "no-store");
   assert.equal(result.res.body.code, ERROR_CODE);
   assert.equal(result.res.body.certificationStatus, "blocked");
+  assert.equal(typeof result.res.body.message, "string");
   for (const field of RESULT_FIELDS) {
     assert.equal(
       Object.hasOwn(result.res.body, field),
@@ -78,20 +91,62 @@ function declaredRoutes(relativeFile) {
   );
 }
 
-test("paystub router default-denies every declared route except read-only tenant history", () => {
+test("the open pay-stub operations are exactly the reviewed list", () => {
+  assert.deepEqual(
+    ALLOWLISTS.paystub.map((route) => `${route.method} ${route.path}`).sort(),
+    [...OPEN_PAYSTUB_ROUTES].sort()
+  );
+});
+
+test("every declared pay-stub route is either on the reviewed list or blocked", () => {
   const gate = createTaxProductGate("paystub");
   const routes = declaredRoutes("routes/paystub.js");
-  assert.ok(routes.length > 0);
+  assert.ok(routes.length >= OPEN_PAYSTUB_ROUTES.length);
+  const declared = new Set(routes.map((route) => `${route.method} ${route.path}`));
+  for (const open of OPEN_PAYSTUB_ROUTES) assert.ok(declared.has(open), `${open} is declared`);
 
   for (const route of routes) {
     const result = invoke(gate, { method: route.method, url: route.path });
-    if (route.method === "GET" && route.path === "/ytd-profiles") {
-      assert.equal(result.nextCalls, 1);
+    if (OPEN_PAYSTUB_ROUTES.includes(`${route.method} ${route.path}`)) {
+      assert.equal(result.nextCalls, 1, `${route.method} ${route.path} is open`);
       assert.equal(result.res.body, undefined);
     } else {
       assertBlocked(result);
     }
   }
+  // Undeclared paths and the removed sample route stay closed.
+  assertBlocked(invoke(gate, { method: "GET", url: "/new" }));
+  assertBlocked(invoke(gate, { method: "POST", url: "/anything-else" }));
+  assertBlocked(invoke(gate, { method: "DELETE", url: "/save-stub" }));
+});
+
+test("pay stubs are computed by the tax engine, never by the retired inline calculator", () => {
+  const service = fs.readFileSync(path.join(REPO_ROOT, "services/paystub.service.js"), "utf8");
+  assert.match(service, /require\("\.\/tax-engine\/paystub-calculator"\)/);
+  assert.doesNotMatch(service, /federal-tax\.json|other-taxes\.json|sdi-tax\.json|local-tax\.json/);
+  assert.doesNotMatch(service, /calculateFederalTax|calcYTD|SS_WAGE_BASE/);
+  const routes = fs.readFileSync(path.join(REPO_ROOT, "routes/paystub.js"), "utf8");
+  assert.match(routes, /buildPaystubSeries\(params_old\)/);
+  assert.doesNotMatch(routes, /router\.get\(\s*["']\/new["']/);
+});
+
+test("final documents require a verified payment or an explicit free grant", () => {
+  const routes = fs.readFileSync(path.join(REPO_ROOT, "routes/paystub.js"), "utf8");
+  const getZip = routes.slice(routes.indexOf('router.post("/getZip"'), routes.indexOf('router.get("/test-email"'));
+  const check = getZip.indexOf("verifyEntitlement(paystub, jwtUserId)");
+  const markPaid = getZip.indexOf('"params.paymentStatus": "success"');
+  const generate = getZip.indexOf("generateSecurePDF(");
+  assert.ok(check > 0, "getZip verifies entitlement");
+  assert.ok(check < markPaid, "entitlement is verified before the request is marked paid");
+  assert.ok(check < generate, "entitlement is verified before any document is produced");
+  assert.match(getZip, /status\(402\)/);
+  // The price comes from the server, and the browser cannot ask for a discount.
+  const paymentIntent = routes.slice(routes.indexOf('router.get("/payment-intent"'), routes.indexOf('router.post("/redeem-coupon"'));
+  assert.match(paymentIntent, /expectedAmountCents\(paystub\)/);
+  assert.doesNotMatch(paymentIntent, /req\.query\.amount|req\.query\.discount/);
+  assert.doesNotMatch(routes, /DIEGOX|free_owner_access["'],\s*free:\s*true\s*\}\);\s*\}\s*\n\s*\/\/ Look up/);
+  // Diagnostic e-mail is for administrators only.
+  assert.match(routes, /router\.get\("\/test-email",\s*auth\(\),\s*roleCheck\("admin"\)/);
 });
 
 test("W-2 wizard default-denies purchase, preview, generation, prefill, and EFW2 export", () => {
@@ -125,13 +180,14 @@ test("subscription checkout cannot create a product purchase result", () => {
   assertBlocked(invoke(gate, { method: "POST", url: "/checkout" }));
 });
 
-test("direct static export of known generated tax-artifact families is blocked", () => {
+test("W-2 files and older guessable pay-stub files are never served from the public folder", () => {
   const blocked = [
     "/W2_Smith_1723650000000.pdf",
     "/W2_PREVIEW_Smith_1723650000000.pdf",
     "/public/W2_Smith_1723650000000.zip",
     "/paystub-1723650000000-1.pdf",
     "/paystub-1723650000000-1.png",
+    "/paystub-pdf-1723650000000-3.png",
     "/acme-payroll-8-2026-12345.zip",
     "/acme-payroll-8-2026-12345-2.pdf",
   ];
@@ -141,17 +197,24 @@ test("direct static export of known generated tax-artifact families is blocked",
     );
   }
 
-  for (const url of ["/logo.png", "/robots.txt", "/assets/payroll-guide.pdf"]) {
-    const result = invoke(blockUncertifiedGeneratedArtifact, {
-      method: "GET",
-      url,
-    });
+  const served = [
+    "/logo.png",
+    "/robots.txt",
+    "/assets/payroll-guide.pdf",
+    // Files written by the current generator: 128-bit random token in the name.
+    "/stub-preview-0f3a9c1e5b7d42a6883e1c0d9a4b7f21-4.pdf",
+    "/acme-payroll-11-2026-0f3a9c1e5b7d42a6883e1c0d9a4b7f21-4.pdf",
+    "/acme-payroll-11-2026-0f3a9c1e5b7d42a6883e1c0d9a4b7f21.zip",
+    "/paystub-bakery-llc-payroll-11-2026-0f3a9c1e5b7d42a6883e1c0d9a4b7f21-1.pdf",
+  ];
+  for (const url of served) {
+    const result = invoke(blockUncertifiedGeneratedArtifact, { method: "GET", url });
     assert.equal(result.nextCalls, 1, `${url} should remain available`);
   }
 });
 
 test("OPTIONS remains available without enabling any calculation or artifact result", () => {
-  for (const surface of Object.keys(READ_ONLY_ALLOWLISTS)) {
+  for (const surface of Object.keys(ALLOWLISTS)) {
     const result = invoke(createTaxProductGate(surface), {
       method: "OPTIONS",
       url: "/anything",
@@ -161,7 +224,7 @@ test("OPTIONS remains available without enabling any calculation or artifact res
   }
 });
 
-test("containment gates are registered before product handlers and public static files", () => {
+test("gates are registered before product handlers and public static files", () => {
   for (const relativeFile of [
     "routes/paystub.js",
     "routes/w2-wizard.js",

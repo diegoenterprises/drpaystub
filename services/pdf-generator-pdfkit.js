@@ -26,18 +26,30 @@ var _logoBuffer = null;
     .catch(function(err) { console.warn("[PDF] Logo conversion failed:", err.message); });
 })();
 
-// ─── Payroll Metadata Profiles ───────────────────────────────────────────────
-const PAYROLL_PROFILES = [
-  { producer: "ADP Workforce Now v12.4.1", creator: "ADP Payroll Engine", author: "ADP, LLC" },
-  { producer: "Paychex Flex v8.2.0", creator: "Paychex Payroll Processing", author: "Paychex, Inc." },
-  { producer: "Gusto Payroll v5.1.3", creator: "Gusto Pay Engine", author: "Gusto, Inc." },
-  { producer: "QuickBooks Payroll v24.0", creator: "Intuit Payroll Services", author: "Intuit Inc." },
-  { producer: "Workday HCM v2024.1", creator: "Workday Payroll", author: "Workday, Inc." },
-];
+// ─── Document metadata ───────────────────────────────────────────────────────
+// Every PDF says what actually produced it. A pay statement prepared here is the
+// employer's own record, rendered by Saurellius; it must never claim to come
+// from another company's payroll system.
+const DOCUMENT_METADATA = Object.freeze({
+  producer: "Saurellius by Dr. Paystub Corp.",
+  creator: "Saurellius",
+  author: "Dr. Paystub Corp.",
+});
 
-function getPayrollProfile(companyName) {
-  const hash = crypto.createHash("md5").update(companyName || "default").digest("hex");
-  return PAYROLL_PROFILES[parseInt(hash.substring(0, 8), 16) % PAYROLL_PROFILES.length];
+const PROVENANCE_LINE =
+  "Prepared with Saurellius by Dr. Paystub Corp. from information supplied by the employer.";
+
+function documentInfo(params, generationDate) {
+  return {
+    Title: "Pay Statement - " + ((params && params.employee_name) || "Employee"),
+    Author: DOCUMENT_METADATA.author,
+    Subject: "Pay Statement " + ((params && params.date) || ""),
+    Keywords: "pay statement, earnings",
+    Creator: DOCUMENT_METADATA.creator,
+    Producer: DOCUMENT_METADATA.producer,
+    CreationDate: generationDate,
+    ModDate: generationDate,
+  };
 }
 
 function generateDocumentHash(params) {
@@ -517,6 +529,10 @@ function drawPaystub(doc, params, template, qrBuffer) {
   box(L + barW * 0.45, y, barW * 0.55, 14, [196, 203, 229], null);
   doc.font("Helvetica-Bold").fontSize(5).fillColor([51, 51, 51]);
   doc.text("HOLD AT AN ANGLE TO VIEW WHEN CHECKING THE ENDORSEMENT", L + barW * 0.45 + 8, y + 4, { lineBreak: false });
+
+  // Provenance: says plainly, on the page, what produced this statement.
+  doc.font("Helvetica").fontSize(6).fillColor(GRAY);
+  doc.text(PROVENANCE_LINE, L, Math.min(y + 19, 778), { width: barW, align: "center", lineBreak: false });
 }
 
 // ─── Create Preview PDF ──────────────────────────────────────────────────────
@@ -549,6 +565,7 @@ async function createHighResImage(outputPath, params, template) {
     var doc = new PDFDocument({
       size: "letter",
       margins: { top: 0, bottom: 0, left: 0, right: 0 },
+      info: documentInfo(params, new Date()),
       compress: true,
       autoFirstPage: true,
     });
@@ -581,18 +598,14 @@ async function createHighResImage(outputPath, params, template) {
   });
 }
 
-// ─── Snappt-Resistant Secure PDF Generator ───────────────────────────────────
-// Generates PDFs with all anti-detection layers:
-//   1. Direct PDFKit rendering (built-in Helvetica, no image dependency)
-//   2. Authentic payroll software metadata
-//   3. Full invisible text layer mirroring ALL visible content
-//   4. PDF permissions matching real payroll software
-//   5. Owner password, PDF 1.7, content stream compression
-//   6. Dual integrity hashes for document verification
+// ─── Final (purchased) PDF ───────────────────────────────────────────────────
+// The same visible pay statement as the preview, without the PREVIEW watermark.
+// The file is password-protected because it carries a Social Security number,
+// and its metadata names Saurellius as the software that produced it. Nothing
+// is hidden in the file: what a reader sees is all there is.
 
 async function generateSecurePDF(imagePath, outputPath, params, options) {
-  // imagePath kept for backward API compatibility but ignored — we draw directly
-  // Generate QR code buffer if company website is provided
+  // imagePath is kept for backward API compatibility; the page is drawn directly.
   var qrBuffer = null;
   if (params.company_website) {
     try {
@@ -603,7 +616,6 @@ async function generateSecurePDF(imagePath, outputPath, params, options) {
   }
 
   return new Promise(function(resolve, reject) {
-    var profile = getPayrollProfile(params.company_name);
     var generationDate = params._generationTimestamp
       ? new Date(params._generationTimestamp)
       : new Date();
@@ -612,16 +624,7 @@ async function generateSecurePDF(imagePath, outputPath, params, options) {
     var doc = new PDFDocument({
       size: "letter",
       margins: { top: 0, bottom: 0, left: 0, right: 0 },
-      info: {
-        Title: "Pay Statement - " + (params.employee_name || "Employee"),
-        Author: profile.author,
-        Subject: "Payroll Statement " + (params.date || ""),
-        Keywords: "payroll, pay statement, earnings, direct deposit",
-        Creator: profile.creator,
-        Producer: profile.producer,
-        CreationDate: generationDate,
-        ModDate: generationDate,
-      },
+      info: documentInfo(params, generationDate),
       permissions: {
         printing: "highResolution",
         modifying: false,
@@ -639,147 +642,12 @@ async function generateSecurePDF(imagePath, outputPath, params, options) {
     });
 
     var stream = doc.pipe(fs.createWriteStream(outputPath));
-
-    // ── Layer 1: Draw the paystub directly with PDFKit ──
     var tplNum = (options && options.template) || params._template || 1;
     drawPaystub(doc, params, tplNum, qrBuffer);
-
-    // ── Layer 2: Full invisible text layer ──
-    // Real payroll PDFs have ALL text as selectable/searchable content.
-    // Font size 0.1pt, white at 0.1% opacity = invisible to eye, readable by extractors.
-    var T = function(text, x, ty, opts) {
-      if (!text && text !== 0) return;
-      doc.fontSize(0.1).fillColor("white").fillOpacity(0.001);
-      doc.text(String(text), x, ty, Object.assign({ continued: false }, opts || {}));
-    };
-
-    // Company header
-    T("PAY STATEMENT", 250, 20);
-    T(params.company_name, 30, 28);
-    T(params.company_address, 30, 36);
-    T(params.company_phone ? "Tel: " + params.company_phone : "", 30, 44);
-    T(params.company_ein ? "EIN: " + params.company_ein : "", 30, 52);
-    T("Earnings Statement", 300, 24);
-    T(params.actualPayDate || params.date, 410, 52);
-    T(params.startDate ? "Period: " + params.startDate : "", 410, 67);
-
-    // Employee info
-    T("EMPLOYEE", 30, 62);
-    T(params.employee_name, 30, 72);
-    T(params.employee_address, 30, 80);
-    T("SSN: " + (params.ssid || ""), 30, 88);
-    T(params.employee_Id ? "Employee ID: " + params.employee_Id : "", 30, 96);
-    T("Taxable Marital Status: " + (params.maritial_status || ""), 30, 104);
-
-    // Earnings table
-    var ty = 158;
-    T("Earnings", 30, ty);
-    T("Rate", 100, ty);
-    T("Hours", 155, ty);
-    T("This period", 210, ty);
-    T("Year to date", 280, ty);
-    ty += 19;
-
-    var eLabels = params.earnings_labels || ["Regular"];
-    var eIncome = Array.isArray(params.income) ? params.income : [params.income || "0"];
-    eLabels.forEach(function(label, i) {
-      T(label, 30, ty);
-      if (params.hourly_rate) {
-        T(fmt$(params.hourly_rate) + " x " + (params.hours_worked || ""), 100, ty);
-      }
-      T(fmt$(eIncome[i] || eIncome[0]), 210, ty);
-      T(fmt$(params.ytd_gross || eIncome[i] || eIncome[0]), 280, ty);
-      ty += 17;
-    });
-    T("Gross Pay", 30, ty);
-    T(fmt$(params.currentTotal), 210, ty);
-    T(fmt$(params.ytd_gross), 280, ty);
-    ty += 20;
-
-    // Deductions
-    if (params.deduction_labels && params.deduction_labels.length > 0) {
-      T("Deductions", 30, ty);
-      T("Statutory", 100, ty);
-      ty += 19;
-      params.deduction_labels.forEach(function(label, i) {
-        T(label, 100, ty);
-        var curDed = params.deductions_current ? params.deductions_current[i] : "0";
-        var ytdDed = params.deduction_ytd ? params.deduction_ytd[i] : "0";
-        T("-" + fmt$(curDed), 210, ty);
-        T("-" + fmt$(ytdDed), 280, ty);
-        ty += 17;
-      });
-    }
-
-    // Net pay
-    T("Net Pay", 30, ty);
-    T(fmt$(params.net_pay), 210, ty);
-    T(params.ytd_netPay ? fmt$(params.ytd_netPay) : "", 280, ty);
-    ty += 20;
-
-    // Check voucher text
-    T("VERIFY DOCUMENT AUTHENTICITY", 200, ty + 20);
-    T(params.check_number || "", 500, ty + 30);
-    T(params.employee_name, 45, ty + 50);
-    T(params.state || "", 45, ty + 60);
-    T("Payroll check number: " + (params.check_number || ""), 300, ty + 50);
-    T("Pay date: " + (params.actualPayDate || params.date || ""), 300, ty + 60);
-    T("Social Security No " + (params.ssid || ""), 300, ty + 70);
-    T("Pay to the order of: " + (params.employee_name || "").toUpperCase(), 30, ty + 90);
-    var netPayVal = parseFloat(params.net_pay) || 0;
-    T(numberToWords(netPayVal), 92, ty + 110);
-    T(fmt$(params.net_pay), 500, ty + 110);
-    T("THIS IS NOT A CHECK", 92, ty + 130);
-    T("NON-NEGOTIABLE", 92, ty + 140);
-    T("VOID AFTER 180 DAYS", 92, ty + 150);
-    T("AUTHORIZED SIGNATURE", 348, ty + 140);
-
-    // Notes & bank info
-    if (params.company_notes) T(params.company_notes, 30, ty + 160);
-    if (params.manager) T("Authorized: " + params.manager, 30, ty + 170);
-    if (params.bank_name) {
-      T("DIRECT DEPOSIT INFORMATION", 30, ty + 180);
-      T(params.bank_name, 30, ty + 190);
-    }
-    T("THE ORIGINAL DOCUMENT HAS SAURELLIUS WATERMARK", 30, ty + 200);
-
-    // ── Layer 3: Verified employer address security layer ──
-    // Embeds Google-verified employer address data as invisible metadata for document authenticity
-    var verifiedAddr = null;
-    try { verifiedAddr = params.company_address_verified ? JSON.parse(params.company_address_verified) : null; } catch(e) {}
-    if (verifiedAddr && verifiedAddr.placeId) {
-      doc.fontSize(0.1).fillColor("white").fillOpacity(0.001);
-      T("VERIFIED_EMPLOYER_ADDRESS:" + (verifiedAddr.formatted || ""), 30, ty + 210);
-      T("PLACE_ID:" + verifiedAddr.placeId, 30, ty + 218);
-      T("GEO:" + (verifiedAddr.lat || "") + "," + (verifiedAddr.lng || ""), 30, ty + 226);
-      T("LOCALITY:" + (verifiedAddr.city || "") + "|" + (verifiedAddr.stateCode || "") + "|" + (verifiedAddr.zip || ""), 30, ty + 234);
-      if (verifiedAddr.county) T("COUNTY:" + verifiedAddr.county, 30, ty + 242);
-    }
-
-    // ── Layer 4: Micro-hash footer ──
-    var addrHash = verifiedAddr ? crypto.createHash("sha256")
-      .update((verifiedAddr.placeId || "") + "|" + (verifiedAddr.lat || "") + "|" + (verifiedAddr.lng || ""))
-      .digest("hex").substring(0, 8).toUpperCase() : "UNVERIFIED";
-    doc.fontSize(1).fillColor("white").fillOpacity(0.01);
-    doc.text(
-      "DOCID:" + docHash + " VER:" + profile.producer + " TS:" + generationDate.toISOString() + " ADDR:" + addrHash,
-      10, 787, { width: 592, align: "center" }
-    );
-
-    // ── Layer 5: Secondary integrity hash (includes employer address) ──
-    var checkHash = crypto.createHash("md5")
-      .update((params.company_name || "") + "|" + (params.employee_name || "") + "|" + (params.net_pay || "") + "|" + (params.date || "") + "|" + (params.company_address || ""))
-      .digest("hex").substring(0, 12).toUpperCase();
-    doc.fontSize(0.5).fillColor("white").fillOpacity(0.005);
-    doc.text(
-      "CHK:" + checkHash + " PRF:" + profile.producer.replace(/\s/g, "_") + " LOC:" + addrHash,
-      412, 784, { width: 190, align: "right" }
-    );
-
     doc.end();
 
     stream.on("finish", function() {
-      resolve({ path: outputPath, hash: docHash, profile: profile.producer });
+      resolve({ path: outputPath, hash: docHash, producer: DOCUMENT_METADATA.producer });
     });
     stream.on("error", function(err) {
       reject(err);
@@ -794,9 +662,10 @@ function fixFontReferences(html) { return html; }
 module.exports = {
   createHighResImage,
   generateSecurePDF,
-  getPayrollProfile,
+  DOCUMENT_METADATA,
+  PROVENANCE_LINE,
+  documentInfo,
   generateDocumentHash,
   injectSecurityCSS,
   fixFontReferences,
-  PAYROLL_PROFILES,
 };

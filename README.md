@@ -94,10 +94,9 @@ Every generated PDF is individually password-protected, digitally watermarked, a
 
 ### Security & Compliance
 - **Password-protected PDFs** -- each stub locked with a unique password (`LASTNAME` + last 4 SSN + pay period start date `MMDDYYYY`)
-- **Digital watermarking** -- invisible security layer on every document
-- **QR code verification** -- document authenticity validation
+- **Truthful document metadata** -- every PDF names Saurellius as the software that produced it and carries a visible "Prepared with Saurellius by Dr. Paystub Corp." line; nothing is hidden in the file
+- **QR code** -- links to the employer's website when one is provided
 - **Owner-level encryption** -- separate owner password with restricted permissions
-- **Snappt-resistant** -- security features designed to pass document verification
 
 ### User Dashboard
 - **Overview** -- time-of-day greeting, stat cards (groups, pay periods, member since, profile %)
