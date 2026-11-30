@@ -106,8 +106,8 @@ async function isAdminUser(userId) {
 function couponMatches(code) {
   const expected = process.env.PAYSTUB_COUPON_CODE || "";
   if (!expected || typeof code !== "string") return false;
-  const a = crypto.createHash("sha256").update(code.trim()).digest();
-  const b = crypto.createHash("sha256").update(expected.trim()).digest();
+  const a = crypto.createHash("sha256").update(code.trim().toUpperCase()).digest();
+  const b = crypto.createHash("sha256").update(expected.trim().toUpperCase()).digest();
   return crypto.timingSafeEqual(a, b);
 }
 
