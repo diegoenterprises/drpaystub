@@ -18,7 +18,8 @@ function Alert(props) {
   return <MuiAlert elevation={6} variant="filled" {...props} />;
 }
 
-const CheckoutForm = ({ paystubId, template, secret, amount }) => {
+const CheckoutForm = ({ paystubId, template, downloadQuery, secret, amount }) => {
+  const query = downloadQuery || `template=${template}`;
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
   const stripe = useStripe();
@@ -72,7 +73,7 @@ const CheckoutForm = ({ paystubId, template, secret, amount }) => {
                 if (REACT_APP_MODE === "live") {
                   base = REACT_APP_FRONTEND_URL_LIVE;
                 }
-                window.location = `${base}paystubs/success/${paystubId}?template=${template}`;
+                window.location = `${base}paystubs/success/${paystubId}?${query}`;
               }
             }
           });
@@ -91,7 +92,7 @@ const CheckoutForm = ({ paystubId, template, secret, amount }) => {
     if (REACT_APP_MODE === "live") {
       url = REACT_APP_FRONTEND_URL_LIVE;
     }
-    const redirectUrl = `${url}paystubs/success/${paystubId}?template=${template}`;
+    const redirectUrl = `${url}paystubs/success/${paystubId}?${query}`;
 
     const result = await stripe.confirmPayment({
       elements,

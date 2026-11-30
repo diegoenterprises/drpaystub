@@ -8,6 +8,9 @@ import "./PayStubForm.scss";
 import { axios } from "../../../HelperFunctions/axios";
 import { Checkout } from "./Checkout";
 import { confirmAlert } from "react-confirm-alert";
+import { Panel, Toggle, Status, money } from "../../surface/Panel";
+import { SheetDrawing } from "../../surface/Drawings";
+import { IconDocument, IconMail, IconMoney, IconGrid, IconAlert, IconCheck } from "../../surface/Icons";
 
 const {
   REACT_APP_MODE,
@@ -43,6 +46,31 @@ function Step4(props) {
   const [currentImages, setCurrentImages] = useState([]);
   const [userData, setUserData] = useState();
   const [taxSummary, setTaxSummary] = useState([]);
+  // PDF format: "standard" (email, upload, plain paper) or "mailer" (Z-fold
+  // pressure-seal forms, with or without printed tear and fold lines).
+  const [format, setFormat] = useState("standard");
+  const [printGuides, setPrintGuides] = useState(true);
+  const [layoutPreview, setLayoutPreview] = useState({});
+  const [layoutLoading, setLayoutLoading] = useState(false);
+  const layoutKey = (num, fmt, guides) => `${num}|${fmt}|${fmt === "mailer" && guides ? 1 : 0}`;
+  const downloadQuery = `template=${template}&format=${format}${format === "mailer" ? `&guides=${printGuides ? 1 : 0}` : ""}`;
+
+  // Previews for the mailer layout are made on request, one template at a time.
+  useEffect(() => {
+    if (!paystubId || format === "standard") return;
+    const key = layoutKey(template, format, printGuides);
+    if (layoutPreview[key]) return;
+    let cancelled = false;
+    setLayoutLoading(true);
+    axios
+      .post("/api/paystub/templates", { paystubId, template, format, printGuides })
+      .then(({ data }) => {
+        if (!cancelled && Array.isArray(data.templates)) setLayoutPreview((prev) => ({ ...prev, [key]: data.templates }));
+      })
+      .catch(() => {})
+      .finally(() => !cancelled && setLayoutLoading(false));
+    return () => { cancelled = true; };
+  }, [paystubId, template, format, printGuides]);
 
   // Turns any failed request into a sentence the customer can act on.
   const describeError = (err) => {
@@ -232,192 +260,173 @@ function Step4(props) {
     if (REACT_APP_MODE === "live") {
       url = REACT_APP_FRONTEND_URL_LIVE;
     }
-    const redirectUrl = `${url}paystubs/success/${paystubId}?template=${template}`;
+    const redirectUrl = `${url}paystubs/success/${paystubId}?${downloadQuery}`;
     window.location = redirectUrl;
   };
 
+  const shownImages =
+    format === "standard" ? currentImages : layoutPreview[layoutKey(template, format, printGuides)] || [];
+  const first = taxSummary[0];
+  const firstPaid = first && first.paymentDate
+    ? `${first.paymentDate.slice(5, 7)}/${first.paymentDate.slice(8, 10)}/${first.paymentDate.slice(0, 4)}`
+    : "";
+  const fileBase = REACT_APP_MODE === "developement" ? REACT_APP_BACKEND_URL_LOCAL : "https://www.drpaystub.net/";
+
   return (
-    <>
-      <div className="PayStubForm formStep mt-3 text-center w-100">
-        <div className="d-flex flex-column w-100">
-          <form>
-            <span className="badge badge-pill badge-soft-primary">Step 4</span>
-            <h2>Preview Digital Payroll Checkstub</h2>
-            <p className="text-muted">
-              Choose your preferred template, revise your information and
-              download your stub(s)
-              <br />
-              Note: All watermarks and background images will be removed from
-              your final document(s)
-            </p>
-            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8 }}>
-              {Array.from({ length: TOTAL_TEMPLATES }, (_, i) => i + 1).map((num) => {
-                const entry = templateImages[num];
-                const isLoaded = num === 1 ? !!entry : entry?.loaded;
-                const isActive = template === num;
-                return (
-                  <button
-                    key={num}
-                    type="button"
-                    className={`btn ${isActive ? "btn-primary" : "btn-outline-primary"}`}
-                    style={{ minWidth: 100, margin: 2 }}
-                    disabled={!isLoaded}
-                    onClick={() => handleTemplateChange(num)}
-                  >
-                    {isLoaded ? `Template ${num}` : "Loading"}
-                  </button>
-                );
-              })}
-            </div>
-            <hr />
-            {pageStatus === "show" && taxSummary.length > 0 && (
-              <div className="text-muted" style={{ fontSize: 13, marginBottom: 12 }}>
-                {taxSummary.map((item, idx) => {
-                  const paid = item.paymentDate
-                    ? `${item.paymentDate.slice(5, 7)}/${item.paymentDate.slice(8, 10)}/${item.paymentDate.slice(0, 4)}`
-                    : "";
-                  const net = typeof item.netPayCents === "number" ? (item.netPayCents / 100).toFixed(2) : null;
-                  return (
-                    <div key={idx}>
-                      Paid {paid}: {item.workerType === "contractor"
-                        ? "independent contractor, no tax withheld"
-                        : `${item.rules && item.rules.federal ? item.rules.federal.taxYear : ""} tax rules`}
-                      {net ? `, net pay $${net}` : ""}
+    <div className="sx-step4">
+      {pageStatus === "pending" && (
+        <div className="gen-loading">
+          <div className="gen-doc">
+            <div className="gen-doc-header" />
+            <div className="gen-doc-line gen-doc-line--1" />
+            <div className="gen-doc-line gen-doc-line--2" />
+            <div className="gen-doc-line gen-doc-line--3" />
+            <div className="gen-doc-line gen-doc-line--4" />
+            <div className="gen-doc-line gen-doc-line--5" />
+            <div className="gen-doc-scan" />
+          </div>
+          <h3 className="gen-title">Preparing your pay stubs</h3>
+          <div className="gen-progress"><div className="gen-progress-bar" /></div>
+          <p className="gen-subtitle">Calculating taxes &amp; formatting&hellip;</p>
+        </div>
+      )}
+
+      {pageStatus === "error" && (
+        <div style={{ maxWidth: 720, margin: "24px auto" }}>
+          <Status tone="bad" icon={<IconAlert />} title="Pay stub not prepared">
+            {errorMessage}
+          </Status>
+        </div>
+      )}
+
+      {pageStatus === "show" && (
+        <div className="sx-step">
+          <div>
+            <Panel
+              icon={<IconMoney />}
+              label="Step 4 · Preview"
+              title={`${paystubCount} pay stub${paystubCount === 1 ? "" : "s"}`}
+              tag="Calculated"
+              tagTone="ok"
+            >
+              {first && (
+                <div className="sx-hero">
+                  <span className="sx-hero-cap">Net pay · paid {firstPaid}</span>
+                  <span className="sx-hero-num is-grad">{money((first.netPayCents || 0) / 100)}</span>
+                  <span className="sx-hero-cap">
+                    {first.workerType === "contractor"
+                      ? "Independent contractor, no tax withheld"
+                      : `Gross ${money((first.grossCents || 0) / 100)} · ${first.rules && first.rules.federal ? first.rules.federal.taxYear : ""} tax rules`}
+                  </span>
+                </div>
+              )}
+              {taxSummary.length > 1 && (
+                <div className="sx-rows" style={{ marginTop: 16 }}>
+                  {taxSummary.map((item, idx) => (
+                    <div className="sx-row" key={idx}>
+                      <span className="sx-row-k">
+                        Paid {item.paymentDate ? `${item.paymentDate.slice(5, 7)}/${item.paymentDate.slice(8, 10)}/${item.paymentDate.slice(0, 4)}` : ""}
+                        {item.workerType !== "contractor" && item.rules && item.rules.federal ? ` · ${item.rules.federal.taxYear} rules` : ""}
+                      </span>
+                      <span className="sx-row-v">{money((item.netPayCents || 0) / 100)}</span>
                     </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
+
+            <Panel icon={<IconMail />} label="PDF format" title="How will you use the stubs?" tag={format === "mailer" ? "Print-ready" : "Standard"} tagTone="info">
+              <div className="sx-choices">
+                <button type="button" className={`sx-choice ${format === "standard" ? "is-selected" : ""}`} onClick={() => setFormat("standard")} aria-pressed={format === "standard"}>
+                  <span className="sx-choice-mark">{format === "standard" && <IconCheck />}</span>
+                  <SheetDrawing format="standard" width={96} />
+                  <span className="sx-choice-title">Standard PDF</span>
+                  <span className="sx-choice-text">For email, uploading to an application, or printing on plain paper.</span>
+                </button>
+                <button type="button" className={`sx-choice ${format === "mailer" ? "is-selected" : ""}`} onClick={() => setFormat("mailer")} aria-pressed={format === "mailer"}>
+                  <span className="sx-choice-mark">{format === "mailer" && <IconCheck />}</span>
+                  <SheetDrawing format="mailer" guides={printGuides} width={96} />
+                  <span className="sx-choice-title">Print-ready mailer</span>
+                  <span className="sx-choice-text">
+                    For 8½ × 11 Z-fold pressure-seal forms. Tear strips on both sides and along the fold; the check is the bottom third.
+                  </span>
+                </button>
+              </div>
+              {format === "mailer" && (
+                <div style={{ marginTop: 16 }}>
+                  <Toggle
+                    name="printGuides"
+                    checked={printGuides}
+                    onChange={setPrintGuides}
+                    label="Print tear and fold lines"
+                    hint="Turn off if your forms are already perforated."
+                  />
+                </div>
+              )}
+            </Panel>
+
+            <Panel icon={<IconGrid />} label="Design" title={`Template ${template}`}>
+              <div className="sx-template-strip">
+                {Array.from({ length: TOTAL_TEMPLATES }, (_, i) => i + 1).map((num) => {
+                  const entry = templateImages[num];
+                  const ready = format !== "standard" || (num === 1 ? !!entry : entry?.loaded) || num === template;
+                  return (
+                    <button
+                      key={num}
+                      type="button"
+                      className={`sx-template ${template === num ? "is-selected" : ""}`}
+                      disabled={!ready}
+                      onClick={() => handleTemplateChange(num)}
+                      aria-pressed={template === num}
+                    >
+                      {num}
+                    </button>
                   );
                 })}
               </div>
-            )}
-            {pageStatus === "show" && (
-              <>
-                <Carousel
-                  renderIndicator={(
-                    onClickHandler,
-                    isSelected,
-                    index,
-                    label
-                  ) => {
-                    const indicatorStyles = {
-                      background: "#fff",
-                      width: 8,
-                      height: 8,
-                      display: "inline-block",
-                      margin: "10px 8px",
-                      border: "1px solid #000",
-                    };
-                    if (isSelected) {
-                      return (
-                        <li
-                          style={{ ...indicatorStyles, background: "#000" }}
-                          aria-label={`Selected: ${label} ${index + 1}`}
-                          title={`Selected: ${label} ${index + 1}`}
-                        />
-                      );
-                    }
-                    return (
-                      <li
-                        style={indicatorStyles}
-                        onClick={() => {
-                          setIndex(index);
-                          onClickHandler();
-                        }}
-                        value={index}
-                        key={index}
-                        role="button"
-                        tabIndex={0}
-                        title={`${label} ${index + 1}`}
-                        aria-label={`${label} ${index + 1}`}
-                      />
-                    );
-                  }}
-                >
-                  {currentImages.map((el, idx) => (
-                    <div className="row" key={idx}>
-                      <div className="col-sm-12">
-                        <iframe
-                          title={`Paystub preview ${idx + 1}`}
-                          src={`${
-                            REACT_APP_MODE === "developement"
-                              ? REACT_APP_BACKEND_URL_LOCAL
-                              : "https://www.drpaystub.net/"
-                          }${el}#zoom=page-fit`}
-                          style={{ width: "100%", height: "820px", border: "1px solid #ddd", borderRadius: "8px" }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </Carousel>
+            </Panel>
+          </div>
 
-                <div className="text-center mt-4">
-                  {paymentStatus === "pending" ? (
-                    <>
-                      <Checkout
-                        paystubId={paystubId}
-                        template={template}
-                        amount={amount}
-                        paydates={paystubCount}
-                        setPaymentStatus={setPaymentStatus}
-                      />
-                      <p className="text-muted mt-3">
-                        <small>
-                          Make sure your information is correct and continue to pay
-                          and download your stub(s)
-                        </small>
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p style={{ marginBottom: "0px" }}>
-                        Stub(s) will be sent to the following email address
-                      </p>
-                      <p>
-                        <strong>{email}</strong>
-                      </p>
-                      <Button
-                        onClick={downloadZip}
-                        className="btn btn-secondary mt-4"
-                      >
-                        Click here to Download
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </>
-            )}
-            {pageStatus === "error" && (
-              <h3 className="my-3" style={{ color: "red" }}>
-                {errorMessage}
-              </h3>
-            )}
-            {pageStatus === "pending" && (
-              <div className="gen-loading">
-                <div className="gen-doc">
-                  <div className="gen-doc-header" />
-                  <div className="gen-doc-line gen-doc-line--1" />
-                  <div className="gen-doc-line gen-doc-line--2" />
-                  <div className="gen-doc-line gen-doc-line--3" />
-                  <div className="gen-doc-line gen-doc-line--4" />
-                  <div className="gen-doc-line gen-doc-line--5" />
-                  <div className="gen-doc-scan" />
-                  <div className="gen-doc-shield">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                      <path className="gen-doc-shield-check" d="M9 12l2 2 4-4"/>
-                    </svg>
+          <aside className="sx-step-aside">
+            <Panel icon={<IconDocument />} label="Your stub" tag={layoutLoading && format !== "standard" ? "Updating" : "Preview"} tagTone={layoutLoading && format !== "standard" ? "muted" : "info"}>
+              <Carousel showThumbs={false} showStatus={shownImages.length > 1} showIndicators={shownImages.length > 1} dynamicHeight={false}>
+                {shownImages.map((el, idx) => (
+                  <div key={`${format}-${printGuides}-${idx}`}>
+                    <iframe
+                      title={`Paystub preview ${idx + 1}`}
+                      src={`${fileBase}${el}#zoom=page-fit`}
+                      style={{ width: "100%", height: 520, border: "1px solid var(--sx-line)", borderRadius: 10, background: "#fff" }}
+                    />
                   </div>
-                </div>
-                <h3 className="gen-title">Digitizing Payroll Checkstub</h3>
-                <div className="gen-progress">
-                  <div className="gen-progress-bar" />
-                </div>
-                <p className="gen-subtitle">Calculating taxes &amp; formatting&hellip;</p>
-              </div>
-            )}
-          </form>
+                ))}
+              </Carousel>
+              <p className="sx-caption">Previews carry a PREVIEW mark. The final PDFs are password-protected and each has its own verification QR code.</p>
+            </Panel>
+
+            <Panel icon={<IconMoney />} label="Checkout" title={`${paystubCount} × $20.00`}>
+              {paymentStatus === "pending" ? (
+                <Checkout
+                  paystubId={paystubId}
+                  template={template}
+                  downloadQuery={downloadQuery}
+                  amount={amount}
+                  paydates={paystubCount}
+                  setPaymentStatus={setPaymentStatus}
+                />
+              ) : (
+                <>
+                  <p style={{ marginBottom: 4 }}>The stubs will also be emailed to</p>
+                  <p><strong>{email}</strong></p>
+                  <button type="button" onClick={downloadZip} className="sx-btn is-primary" style={{ width: "100%" }}>
+                    <span className="sx-btn-text">Download pay stubs</span>
+                  </button>
+                </>
+              )}
+            </Panel>
+          </aside>
         </div>
-      </div>
-      {/* )} */}
-    </>
+      )}
+    </div>
   );
 }
 

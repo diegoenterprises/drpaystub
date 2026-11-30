@@ -13,6 +13,9 @@ const PDFDocument = require("pdfkit");
 const { zipFiles } = require("../utils");
 const { safeImageUpload } = require("../middlewares/safeImageUpload");
 const { COMPANY_LOGO_DIRECTORY, companyLogoPath } = require("../services/company-logo");
+const StubVerification = require("../models/StubVerification");
+const { newVerificationCode, sha256Hex, maskedName } = require("../services/verification");
+const { normalizeLayout } = require("../services/pdf-generator-pdfkit");
 
 // Company logo for the stub: PNG or JPEG only, stored outside the public folder.
 const companyLogoUpload = safeImageUpload({
@@ -134,10 +137,44 @@ function unguessableToken() {
   return crypto.randomBytes(16).toString("hex");
 }
 
-const createImage = async (imageFilePath, paramsOrHtml, template) => {
+const createImage = async (imageFilePath, paramsOrHtml, template, layout) => {
   const outputPath = `./public/${imageFilePath}`;
-  await createHighResImage(outputPath, paramsOrHtml, template);
+  await createHighResImage(outputPath, paramsOrHtml, template, layout);
 };
+
+/** Format chosen on the preview screen: "standard", or "mailer" with or without printed tear lines. */
+function layoutFromRequest(body) {
+  const b = body || {};
+  return normalizeLayout({ format: b.format, printGuides: b.printGuides });
+}
+
+/** One verification record per final PDF (see routes/verify.js). */
+async function recordVerification({ code, paystubId, stubIndex, template, layout, filePath, params }) {
+  const summary = params.tax_summary || {};
+  const fields = {
+    code,
+    paystubId,
+    stubIndex,
+    template,
+    format: layout.format,
+    documentSha256: sha256Hex(fs.readFileSync(filePath)),
+    summary: {
+      employerName: params.company_name || "",
+      employeeName: maskedName(params.employee_name),
+      workState: params.state || "",
+      periodStart: params.startDate || "",
+      periodEnd: params.endDate || "",
+      payDate: params.actualPayDate || "",
+      grossPay: String(params.currentTotal || ""),
+      netPay: String(params.net_pay || ""),
+      ytdGross: String(params.ytd_gross || ""),
+      ytdNet: String(params.ytd_netPay || ""),
+      workerType: summary.workerType || "employee",
+      taxRulesYear: summary.rules && summary.rules.federal ? summary.rules.federal.taxYear : undefined,
+    },
+  };
+  return StubVerification.create(fields);
+}
 
 router.post("/getZip", async (req, res, next) => {
   try {
@@ -300,6 +337,8 @@ router.post("/getZip", async (req, res, next) => {
     let response = [];
     let index = 0;
     const passwordDetails = [];
+    const verifications = [];
+    const layout = layoutFromRequest(req.body);
     const series = buildPaystubSeries(params_old);
 
     // loop start from here
@@ -338,44 +377,46 @@ router.post("/getZip", async (req, res, next) => {
       const dateForPwd = (params.startDate || "").replace(/\//g, "");
       const stubPassword = lastName + last4SSN + dateForPwd;
 
-      const getTemplate = new Promise(async (res, rej) => {
-        let name = company_name.split(" ").join("-").toLowerCase();
-        const date = new Date();
-        // The download name must not be guessable: it is the only thing
-        // standing between the public folder and someone else's document.
-        const unique = unguessableToken();
-        filename = `${name.replace(/[^a-z0-9-]+/g, "") || "employer"}-payroll-${
-          date.getMonth() + 1
-        }-${date.getFullYear()}-${unique}`;
+      // Plain awaits so any failure reaches the route's catch and returns an error
+      // (an async Promise executor would swallow it and crash the process).
+      let name = company_name.split(" ").join("-").toLowerCase();
+      const date = new Date();
+      // The download name must not be guessable: it is the only thing
+      // standing between the public folder and someone else's document.
+      const unique = unguessableToken();
+      filename = `${name.replace(/[^a-z0-9-]+/g, "") || "employer"}-payroll-${
+        date.getMonth() + 1
+      }-${date.getFullYear()}-${unique}`;
 
-        let imageFilePath = `${filename}-${template}.pdf`;
-        for (let i = 0; i < 5; i++) {
-          await createImage(imageFilePath, params, template);
-          try {
-            if (fs.existsSync(`./public/${imageFilePath}`)) {
-              break;
-            }
-          } catch (err) {}
-        }
+      let pdfFilename = `${filename}-${template}.pdf`;
+      let pdfFilePath = `public/${pdfFilename}`;
 
-        let pdfFilename = `${filename}-${template}.pdf`;
-        let pdfFilePath = `public/${pdfFilename}`;
-
-        // Final document: same visible statement as the preview, password-protected,
-        // with metadata that names Saurellius as the software that produced it.
-        const pdfParams = {
-          ...params,
-          _generationTimestamp: Date.now(),
-        };
-        await generateSecurePDF(
-          path.join(__dirname, "../", "public", imageFilePath),
-          pdfFilePath,
-          pdfParams,
-          { template: template, userPassword: stubPassword }
-        );
-        res(pdfFilename);
+      // Final document: same visible statement as the preview, password-protected,
+      // with metadata that names Saurellius as the software that produced it,
+      // and its own verification code (QR code on the check).
+      const pdfParams = {
+        ...params,
+        _generationTimestamp: Date.now(),
+      };
+      const code = newVerificationCode();
+      await generateSecurePDF(null, pdfFilePath, pdfParams, {
+        template: template,
+        userPassword: stubPassword,
+        format: layout.format,
+        printGuides: layout.printGuides,
+        verification: { code },
       });
-      const temp = await getTemplate;
+      const verification = await recordVerification({
+        code,
+        paystubId: paystub._id,
+        stubIndex: index,
+        template,
+        layout,
+        filePath: pdfFilePath,
+        params: pdfParams,
+      });
+      verifications.push({ payDate: params.actualPayDate, code: verification.code });
+      const temp = pdfFilename;
 
       // Collect password detail for this stub (for email)
       passwordDetails.push({
@@ -399,6 +440,8 @@ router.post("/getZip", async (req, res, next) => {
 
     res.json({
       zipSrc: zipSrc,
+      format: layout.format,
+      verifications,
       success: true,
     });
   } catch (error) {
@@ -842,7 +885,7 @@ router.post("/templates", async (req, res) => {
       let watemarkImageFilePath = `stub-preview-${unguessableToken()}-${template}.pdf`;
 
       for (let i = 0; i < 5; i++) {
-        await createImage(watemarkImageFilePath, params, template);
+        await createImage(watemarkImageFilePath, params, template, layoutFromRequest(req.body));
         try {
           if (fs.existsSync(`./public/${watemarkImageFilePath}`)) {
             break;

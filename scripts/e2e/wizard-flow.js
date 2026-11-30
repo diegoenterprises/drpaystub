@@ -76,7 +76,7 @@ async function run(name, scenario, browser) {
   await page.fill("#manager", c.manager);
   if (c.logo) await page.setInputFiles("#company_image", path.join(__dirname, c.logo));
   await shot("1-company");
-  await page.click('button:has-text("Employee Information")');
+  await page.click('button:has-text("Continue to employee")');
 
   // ── Step 2 ──
   const w = scenario.worker;
@@ -102,7 +102,7 @@ async function run(name, scenario, browser) {
   }
   out.ssnValue = await page.inputValue('input[name="ssid"]');
   await shot("2-worker");
-  await page.click('button:has-text("Salary Information")');
+  await page.click('button:has-text("Continue to pay")');
 
   // ── Step 3 ──
   const p = scenario.pay;
@@ -154,7 +154,7 @@ async function run(name, scenario, browser) {
   await page.locator("#customCheck1").check({ force: true });
   await shot("3-pay");
   out.invalidBeforeSubmit = await page.evaluate(() => Array.from(document.querySelectorAll("form :invalid")).map((el) => `${el.tagName} name=${el.getAttribute("name")} value=${JSON.stringify(el.value)} msg=${el.validationMessage}`));
-  await page.click('button:has-text("Review Your Stub")');
+  await page.click('button:has-text("Review your stub")');
 
   // ── Step 4 ──
   try {
@@ -175,8 +175,8 @@ async function run(name, scenario, browser) {
   out.previewSrc = await page.locator('iframe[title^="Paystub preview"]').first().getAttribute("src");
   out.taxSummary = await page.locator("form .text-muted[style*='13px'] div").allInnerTexts();
   // all template buttons become available
-  await page.waitForFunction(() => Array.from(document.querySelectorAll("form button.btn")).filter((b) => /^Template \d+$/.test(b.textContent.trim())).length === 21, null, { timeout: 120000 }).catch(() => out.problems.push("not all 21 templates finished loading"));
-  await page.locator("button", { hasText: /^Template 7$/ }).click();
+  await page.waitForFunction(() => Array.from(document.querySelectorAll("button.sx-template")).filter((b) => !b.disabled).length === 21, null, { timeout: 120000 }).catch(() => out.problems.push("not all 21 templates finished loading"));
+  await page.locator("button.sx-template", { hasText: /^7$/ }).click();
   out.template7Src = await page.locator('iframe[title^="Paystub preview"]').first().getAttribute("src");
   out.orderSummary = (await page.locator(".checkout-summary").innerText().catch(() => "")).replace(/\s+/g, " ");
   await shot("4-preview");
@@ -189,11 +189,11 @@ async function run(name, scenario, browser) {
     await page.waitForSelector(".checkout-promo-error", { timeout: 5000 }).catch(() => out.problems.push("no invalid-code message for the old public code"));
     await page.fill(".checkout-promo-input", scenario.promo);
     await page.click(".checkout-promo-btn");
-    await page.waitForSelector('button:has-text("Click here to Download")', { timeout: 15000 });
+    await page.waitForSelector('button:has-text("Download pay stubs")', { timeout: 15000 });
     await shot("4-free");
     await Promise.all([
       page.waitForURL(/\/paystubs\/success\//, { timeout: 15000 }),
-      page.click('button:has-text("Click here to Download")'),
+      page.click('button:has-text("Download pay stubs")'),
     ]);
   } else if (scenario.payByCard) {
     // The card form itself is Stripe's; here the harness marks the server-side

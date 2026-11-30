@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import { Elements, PaymentElement, useStripe, useElements } from "@stripe/react-stripe-js";
 import { loadStripe } from "@stripe/stripe-js";
 import { axios } from "../../../HelperFunctions/axios";
+import { Status } from "../../surface/Panel";
+import { IconAlert } from "../../surface/Icons";
 
 const { REACT_APP_MODE, REACT_APP_STRIPE_LIVE_KEY, REACT_APP_STRIPE_TEST_KEY } = process.env;
 
@@ -358,73 +360,27 @@ const Step4ReviewPay = ({ data, formData, goToStep }) => {
         {/* ── Payment / Download Section ── */}
         <div style={{ marginTop: 32, textAlign: "center" }}>
           {paymentComplete && zipFile ? (
-            <div>
-              <div style={{
-                width: 64, height: 64, borderRadius: "50%",
-                background: "linear-gradient(135deg, #10b981, #059669)",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                margin: "0 auto 16px",
-                boxShadow: "0 4px 16px rgba(16,185,129,0.3)",
-              }}>
-                <i className="fa fa-check" style={{ fontSize: 28, color: "#fff" }}></i>
+            <div className="w2-done">
+              <div className="sx-hero" style={{ alignItems: "center", textAlign: "center" }}>
+                <span className="sx-tag is-ok">Ready</span>
+                <span className="sx-hero-num is-grad" style={{ fontSize: 40 }}>Form W-2 · 2026</span>
+                <span className="sx-hero-cap">Copies 1, B, C, 2 and D. Copy A is included for your records.</span>
               </div>
-              <h4 style={{ fontWeight: 700, marginBottom: 8, color: "var(--color-text-primary)" }}>
-                W-2 Created Successfully!
-              </h4>
-              <p style={{ fontSize: 14, color: "var(--color-text-secondary)", marginBottom: 20 }}>
-                Your IRS 2026 Form W-2 (Copies 1, B, C, 2, D, and Copy A for information only) is ready for download.
-              </p>
-              <button className="btn btn-secondary" onClick={handleDownload}>
-                <i className="fa fa-download" style={{ marginRight: 8 }}></i>
-                Download W-2 (ZIP)
+              <button type="button" className="sx-btn is-primary" onClick={handleDownload} style={{ marginTop: 18 }}>
+                <span className="sx-btn-text"><i className="fa fa-download" style={{ marginRight: 8 }}></i>Download W-2 (ZIP)</span>
               </button>
-
-              {/* ─── E-File CTA ─── */}
-              <div style={{
-                marginTop: 28, padding: "20px 24px", borderRadius: 16,
-                background: "linear-gradient(135deg, rgba(245,158,11,0.08), rgba(217,119,6,0.12))",
-                border: "1px solid rgba(245,158,11,0.25)",
-                textAlign: "left",
-              }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-                  <i className="fa fa-bolt" style={{ color: "#f59e0b", fontSize: 18 }}></i>
-                  <strong style={{ fontSize: 15, color: "var(--color-text-primary)" }}>
-                    Ready to E-File with the SSA?
-                  </strong>
-                </div>
-                <p style={{ fontSize: 13, color: "var(--color-text-secondary)", margin: "0 0 14px", lineHeight: 1.6 }}>
-                  You can electronically file this W-2 directly with the Social Security Administration — <strong>completely free</strong>.
-                  Go to your <strong>Dashboard → My W-2s</strong> to download the SSA-ready e-file and submit it through the SSA's Business Services Online portal.
-                </p>
-                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                  <a
-                    href="/dashboard/w2s"
-                    style={{
-                      display: "inline-flex", alignItems: "center", gap: 6,
-                      padding: "10px 20px", borderRadius: 12, fontSize: 13, fontWeight: 600,
-                      background: "linear-gradient(135deg, #f59e0b, #d97706)",
-                      color: "#fff", textDecoration: "none",
-                      transition: "transform 0.15s ease",
-                    }}
-                  >
-                    <i className="fa fa-bolt"></i> Go to My W-2s
-                  </a>
-                  <a
-                    href="https://www.ssa.gov/bso/bsowelcome.htm"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{
-                      display: "inline-flex", alignItems: "center", gap: 6,
-                      padding: "10px 20px", borderRadius: 12, fontSize: 13, fontWeight: 600,
-                      background: "transparent",
-                      border: "1px solid rgba(245,158,11,0.4)",
-                      color: "#f59e0b", textDecoration: "none",
-                      transition: "transform 0.15s ease",
-                    }}
-                  >
-                    <i className="fa fa-external-link"></i> Open SSA BSO Portal
-                  </a>
-                </div>
+              <div style={{ marginTop: 24, textAlign: "left" }}>
+                <Status tone="warn" icon={<IconAlert />} title="Copy A is not for filing">
+                  File Copy A with the SSA through Business Services Online, or on the official red scannable form. The Copy A in this file is for your records.
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 12 }}>
+                    <a className="sx-btn" href="https://www.ssa.gov/bso/bsowelcome.htm" target="_blank" rel="noopener noreferrer">
+                      <span className="sx-btn-text">Open SSA Business Services Online</span>
+                    </a>
+                    <a className="sx-btn is-quiet" href="/dashboard/w2s">
+                      <span className="sx-btn-text">My W-2s</span>
+                    </a>
+                  </div>
+                </Status>
               </div>
             </div>
           ) : paymentComplete && generating ? (

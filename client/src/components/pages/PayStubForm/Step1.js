@@ -8,6 +8,9 @@ import { connect } from "react-redux";
 import AC from "../../../redux/actions/actionCreater";
 import { states } from "./states";
 import AddressAutocomplete from "../../AddressAutocomplete";
+import { Panel } from "../../surface/Panel";
+import { StubHeaderDrawing, CheckDrawing } from "../../surface/Drawings";
+import { IconBuilding, IconMoney, IconDocument } from "../../surface/Icons";
 
 function Step1(props) {
   useEffect(() => {
@@ -39,7 +42,9 @@ function Step1(props) {
     []
   );
   const resolver = useYupValidationResolver(validationSchema);
-  const { handleSubmit, register, errors, setValue } = useForm({ resolver });
+  const { handleSubmit, register, errors, setValue, watch } = useForm({ resolver });
+  const live = watch();
+  const [logoSrc, setLogoSrc] = React.useState(null);
   const onSubmit = (data) => {
     // The county of the work location (from the address lookup) is used for
     // county-level payroll taxes. Only the county name is sent.
@@ -89,17 +94,9 @@ function Step1(props) {
   };
 
   return (
-    <div className="PayStubForm formStep mt-5">
-      <form onSubmit={handleSubmit(onSubmit)}>
-        <span className="badge badge-pill badge-soft-primary">Step 1</span>
-        <h2>Company Information</h2>
-        <hr />
-        <Typography>Note:</Typography>
-        <Typography style={{ fontStyle: "italic", fontSize: 13 }}>
-          <span style={{ color: "red" }}>*</span> marked fields are mandatory,
-          the rest are optional
-        </Typography>
-        <br />
+    <form onSubmit={handleSubmit(onSubmit)} className="sx-step">
+      <div>
+        <Panel icon={<IconBuilding />} label="Step 1 · Company" title="Company on the stub" tag={live.company_name ? "In progress" : "Required"} tagTone={live.company_name ? "info" : "warn"}>
         <div className="form-group required">
           <label htmlFor="company_name" className="label-input">
             Company Name
@@ -261,7 +258,7 @@ function Step1(props) {
         </div>
         <div className="form-group">
           <label htmlFor="company_website">
-            Company Website <span className="text-muted">(Optional — adds QR code to document)</span>
+            Company Website <span className="text-muted">(Optional, printed on the check)</span>
           </label>
           <input
             ref={register}
@@ -297,6 +294,8 @@ function Step1(props) {
             {errors.emailAddress && <span>{errors.emailAddress.message}</span>}
           </small>
         </div>
+        </Panel>
+        <Panel icon={<IconMoney />} label="Pay check" title="Bank and signer printed on the check">
         <div className="form-group required">
           <label htmlFor="bankNumber">Bank Account Number</label>
           <input
@@ -423,8 +422,10 @@ function Step1(props) {
             style={{ width: "100%" }}
           />
         </div>
+        </Panel>
+        <Panel icon={<IconDocument />} label="Logo" title="Company logo" tag="Optional" tagTone="muted">
         <div className="form-group">
-          <label htmlFor="company_image">Company Logo</label>
+          <label htmlFor="company_image">PNG or JPEG, up to 2 MB</label>
           <input
             ref={register}
             type="file"
@@ -432,10 +433,11 @@ function Step1(props) {
             placeholder="Enter company Logo"
             id="company_image"
             name="company_image"
-            accept="image/png"
+            accept="image/png,image/jpeg"
             onChange={async (e) => {
               let file = e.target.files.item("0");
               props.imageUpload(file);
+              setLogoSrc(file ? URL.createObjectURL(file) : null);
             }}
             style={{ borderRadius: 3, width: "100%" }}
           />
@@ -445,14 +447,33 @@ function Step1(props) {
             )}
           </small>
         </div>
-        <div className=" mt-4">
-          <button type="submit" className="btn btn-secondary">
-            Employee Information <i className="fa fa-chevron-right"></i>
+        </Panel>
+        <div className="sx-nav">
+          <span />
+          <button type="submit" className="sx-btn is-primary">
+            <span className="sx-btn-text">Continue to employee</span>
+            <i className="fa fa-chevron-right"></i>
           </button>
         </div>
-      </form>
-    </div>
-  );
+      </div>
+      <aside className="sx-step-aside">
+        <Panel label="On the stub" tag="Live" tagTone="info">
+          <StubHeaderDrawing
+            company={live.company_name}
+            state={live.company_state ? live.company_state.charAt(0) + live.company_state.slice(1).toLowerCase() : ""}
+            address={props.content.company_address || live.company_address}
+            city={live.company_city}
+            zip={live.companyZipCode}
+            ein={live.company_ein}
+            phone={live.company_phone}
+            website={live.company_website}
+            logoSrc={logoSrc}
+          />
+          <CheckDrawing company={live.company_name} bank={live.bank_name} manager={live.manager} account={live.bankNumber} />
+          <p className="sx-caption">The company block prints at the top of every stub; the bank and signer print on the check.</p>
+        </Panel>
+      </aside>
+    </form>  );
 }
 
 export default connect((state) => state, {

@@ -26,7 +26,7 @@
 
 **Saurellius** is a full-stack SaaS platform for generating professional payroll documents -- paystubs and W-2 forms. Built for small businesses, contractors, freelancers, and self-employed individuals who need accurate, compliant pay documentation.
 
-Every generated PDF is individually password-protected, digitally watermarked, and delivered via branded email through Azure Communication Services. W-2 forms include SSA-ready e-filing in EFW2 format.
+Every generated PDF is individually password-protected, digitally watermarked, and delivered via branded email through Azure Communication Services. Every final pay stub carries a QR code and a verification code that opens a public check at drpaystub.net/verify.
 
 ### Live Platform
 
@@ -88,9 +88,8 @@ Every generated PDF is individually password-protected, digitally watermarked, a
 - **Live PDF preview** -- watermarked preview before payment (watermarks removed on final)
 - **All W-2 boxes** -- Boxes 1-20 including state/local wages, tips, deferred comp, and Box 12/13/14
 - **Pre-fill from paystubs** -- auto-populates W-2 data from existing paystub history
-- **E-Filing (EFW2 format)** -- download SSA-ready e-file in EFW2 specification format
 - **SSA BSO portal link** -- one-click access to the Social Security Administration's free filing portal
-- **Post-payment e-file CTA** -- guides users to dashboard for e-filing after purchase
+- **Copy A notice** -- after purchase, points users to SSA Business Services Online to file Copy A
 
 ### Security & Compliance
 - **Password-protected PDFs** -- each stub locked with a unique password (`LASTNAME` + last 4 SSN + pay period start date `MMDDYYYY`)
@@ -104,7 +103,7 @@ Every generated PDF is individually password-protected, digitally watermarked, a
 - **Recent paystubs feed** -- last 3 generated stubs with relative timestamps
 - **Quick actions** -- one-click access to create, view, and manage
 - **My Paystubs** -- expandable group cards with per-stub details and password reveal toggle
-- **My W-2s** -- W-2 record cards with Download, E-File, and SSA BSO portal buttons
+- **My W-2s** -- W-2 record cards with Download and SSA BSO portal buttons
 - **Security** -- password change with validation
 
 ### Admin Dashboard
@@ -319,6 +318,8 @@ LASTNAME + LAST4SSN + MMDDYYYY
 
 ## W-2 E-Filing (EFW2 Format)
 
+> **Closed.** The EFW2 export is switched off until it is rebuilt and checked against the 2026 SSA specification (Publication 42-007). Users file Copy A through SSA Business Services Online. The description below is kept for that rebuild.
+
 The platform generates SSA-compliant EFW2 files per SSA Publication No. 31-011:
 
 | Record | Purpose |
@@ -349,6 +350,8 @@ The platform is deployed on **Azure App Service** with the following infrastruct
 - **SEO:** Google Search Console, Bing Webmaster, Yandex Webmaster, IndexNow
 
 ### Deploy to Azure
+
+Full checklist, app settings and preflight: [`docs/GO-LIVE.md`](docs/GO-LIVE.md).
 
 ```bash
 # Build frontend

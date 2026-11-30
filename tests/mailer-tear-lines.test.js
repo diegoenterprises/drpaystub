@@ -74,7 +74,7 @@ test("the rendered page draws the perforations at those positions", async () => 
       ytd_gross: "1000.00",
       net_pay: "921.92",
       ytd_netPay: "921.92",
-    }, 1);
+    }, 1, { format: "mailer" });
     const binary = fs.readFileSync(output).toString("latin1");
     let content = "";
     for (const match of binary.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
@@ -93,4 +93,34 @@ test("the rendered page draws the perforations at those positions", async () => 
   } finally {
     fs.rmSync(output, { force: true });
   }
+});
+
+test("the standard PDF has no mailer strips; the mailer PDF can leave the printed lines off for pre-perforated stock", async () => {
+  const params = {
+    company_name: "Ledger Street Bakery LLC", employee_name: "Jordan Example", state: "TEXAS",
+    earnings_labels: ["Regular Earnings"], income: ["1000.00"], income_ytd: ["1000.00"],
+    deduction_labels: [], deductions_current: [], deduction_ytd: [],
+    currentTotal: "1000.00", ytd_gross: "1000.00", net_pay: "1000.00", ytd_netPay: "1000.00",
+  };
+  const perforations = async (options) => {
+    const output = path.join(os.tmpdir(), `tear-lines-${process.pid}-${Math.random().toString(16).slice(2)}.pdf`);
+    try {
+      await renderer.createHighResImage(output, params, 1, options);
+      const binary = fs.readFileSync(output).toString("latin1");
+      let content = "";
+      for (const match of binary.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+        try { content += zlib.inflateSync(Buffer.from(match[1], "latin1")).toString("latin1"); } catch (_) {}
+      }
+      return {
+        mailerLines: (content.match(/\[3 2\] 0 d/g) || []).length,
+        standardLine: /\[5 3\] 0 d\s+30 555 m/.test(content),
+      };
+    } finally {
+      fs.rmSync(output, { force: true });
+    }
+  };
+  assert.deepEqual(await perforations({ format: "standard" }), { mailerLines: 0, standardLine: true });
+  assert.deepEqual(await perforations(undefined), { mailerLines: 0, standardLine: true });
+  assert.deepEqual(await perforations({ format: "mailer" }), { mailerLines: 6, standardLine: false });
+  assert.deepEqual(await perforations({ format: "mailer", printGuides: false }), { mailerLines: 0, standardLine: false });
 });

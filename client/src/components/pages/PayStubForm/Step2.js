@@ -10,6 +10,9 @@ import './PayStubForm.scss';
 import AC from '../../../redux/actions/actionCreater';
 import { states } from './states';
 import AddressAutocomplete from '../../AddressAutocomplete';
+import { Panel } from '../../surface/Panel';
+import { W4Drawing } from '../../surface/Drawings';
+import { IconPerson, IconBuilding, IconShield } from '../../surface/Icons';
 
 function Step2(props) {
     const [data, setData] = useState(states);
@@ -51,6 +54,7 @@ function Step2(props) {
     const selectedEmployeeState = watch('employee_state', props.state || '');
     const selectedWorkerType = watch('employment_status', props.employementStatus || '');
     const needsCounty = ['MARYLAND', 'INDIANA'].includes(String(selectedEmployeeState || '').toUpperCase());
+    const live = watch();
 
     const handleEmployeeAddressSelect = (place) => {
         if (place.city) {
@@ -99,17 +103,9 @@ function Step2(props) {
     let content = props.content;
 
     return (
-        <div className="PayStubForm formStep mt-3">
-            <form onSubmit={handleSubmit(onSubmit)}>
-                <span className="badge badge-pill badge-soft-primary">Step 2</span>
-                <h2>{props.employementStatus == 'Employee' ? 'Employee' : 'Contractor'} Information</h2>
-                <hr />
-                <Typography>Note:</Typography>
-                <Typography style={{ fontStyle: 'italic', fontSize: 13 }}>
-                    <span style={{ color: 'red' }}>*</span> marked fields are mandatory, the rest are optional
-                </Typography>
-                <br />
-
+        <form onSubmit={handleSubmit(onSubmit)} className="sx-step">
+            <div>
+                <Panel icon={<IconPerson />} label="Step 2 · Employee" title="Who is being paid" tag={live.employee_name ? 'In progress' : 'Required'} tagTone={live.employee_name ? 'info' : 'warn'}>
                 <div className="form-group required" style={{ width: '100%' }}>
                     <label className="label-input">Employment status</label>
                     <div className="position-relative">
@@ -199,6 +195,8 @@ function Step2(props) {
                         {errors.ssid && <span>{errors.ssid.message}</span>}
                     </small>
                 </div>
+                </Panel>
+                <Panel icon={<IconBuilding />} label="Home address" title="Where the employee lives" tag="Sets state and local tax" tagTone="info">
                 <div className="form-group" style={{ width: '100%' }}>
                     <label htmlFor="employee_address">
                         Address <span className="text-muted">(Optional)</span>
@@ -307,7 +305,6 @@ function Step2(props) {
                         id="employeeZipCode"
                         defaultValue={props.step2.employeeZipCode}
                         name="employeeZipCode"
-                        value={content.employeeZipCode}
                         onChange={e => props.handleChange(e, 2)}
                         max="99999"
                         min="10000"
@@ -325,10 +322,11 @@ function Step2(props) {
                         placeholder="Ex. 123457"
                         id="employee_Id"
                         name="employee_Id"
-                        value={content.employee_Id}
                         onChange={e => props.handleChange(e, 2)}
                     />
                 </div>
+                </Panel>
+                <Panel icon={<IconShield />} label="Withholding" title="Form W-4 details" tag={selectedWorkerType === 'Contractor' ? 'Not withheld' : 'Federal and state'} tagTone={selectedWorkerType === 'Contractor' ? 'muted' : 'info'}>
                 <div className="form-group" style={{ width: '100%' }}>
                     <label htmlFor="martialStatus">
                         Tax filing status <span className="text-muted">(Form W-4)</span>
@@ -362,7 +360,6 @@ function Step2(props) {
                         className="form-control"
                         id="noOfDependants"
                         name="noOfDependants"
-                        value={content.noOfDependants}
                         onChange={e => props.handleChange(e, 2)}
                     >
                         <option value="">None</option>
@@ -389,7 +386,6 @@ function Step2(props) {
                         className="form-control"
                         id="blindExemptions"
                         name="blindExemptions"
-                        value={content.blindExemptions}
                         onChange={e => props.handleChange(e, 2)}
                     >
                         <option value="">None</option>
@@ -461,16 +457,33 @@ function Step2(props) {
                     </p>
                 )}
 
-                <div className="text-center mt-4">
-                    <button type="submit" className="btn btn-secondary">
-                        Salary Information <i className="fa fa-chevron-right"></i>
+                </Panel>
+                <div className="sx-nav">
+                    <span />
+                    <button type="submit" className="sx-btn is-primary">
+                        <span className="sx-btn-text">Continue to pay</span>
+                        <i className="fa fa-chevron-right"></i>
                     </button>
-                    <p className="text-muted mt-3">
-                        <small>You can always go back to the previous step to edit your information!</small>
-                    </p>
                 </div>
-            </form>
-        </div>
+            </div>
+            <aside className="sx-step-aside">
+                <Panel label={selectedWorkerType === 'Contractor' ? 'Contractor' : 'Withholding certificate'} tag="Live" tagTone="info">
+                    <W4Drawing
+                        worker={selectedWorkerType}
+                        name={live.employee_name}
+                        ssn={live.ssid}
+                        filing={live.maritial_status}
+                        twoJobs={live.w4_multiple_jobs === true}
+                        children={live.noOfDependants}
+                        other={live.w4_other_dependents}
+                        extra={live.w4_extra_withholding}
+                        state={selectedEmployeeState}
+                        county={live.employee_county}
+                    />
+                    <p className="sx-caption">The stub's federal and state withholding is calculated from these entries.</p>
+                </Panel>
+            </aside>
+        </form>
     );
 }
 export default connect(state => state, {

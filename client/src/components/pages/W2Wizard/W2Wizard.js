@@ -1,7 +1,6 @@
 import React, { Component } from "react";
 import { connect } from "react-redux";
 import { Link } from "react-router-dom";
-import ProgressBar from "react-bootstrap/ProgressBar";
 import SEO from "../../SEO";
 import Step1Employer from "./Step1Employer";
 import Step2Employee from "./Step2Employee";
@@ -276,52 +275,40 @@ class W2Wizard extends Component {
     const progress = (this.state.step / TOTAL_STEPS) * 100;
 
     return (
-      <div className="W2Wizard">
+      <div className="W2Wizard sx-wizard">
         <SEO
           title="W-2 Wizard — Prepare Official IRS W-2 Forms"
           description="Prepare official IRS W-2 forms with our easy step-by-step wizard."
           path="/w2-wizard"
         />
-        <div className="container">
-          {/* Step indicator */}
-          <div className="w2-step-bar">
-            <h2>W-2 Wizard</h2>
-            <p className="w2-subtitle">Prepare your official IRS W-2 form</p>
-            <ul>
-              {[1, 2, 3, 4].map((i) => (
-                <li
-                  key={i}
-                  className={this.getStepClass(i)}
-                  onClick={this.canGoTo(i) ? () => this.goToStep(i) : undefined}
-                  style={{ cursor: this.canGoTo(i) ? "pointer" : "default" }}
-                >
-                  {this.state.stepsCompleted[i] && i < this.state.step ? (
-                    <i className="fa fa-check" style={{ fontSize: 16 }}></i>
-                  ) : (
-                    i
-                  )}
-                  <span className="step-label">{STEP_LABELS[i]}</span>
-                </li>
-              ))}
-            </ul>
+        <div className="w2-frame">
+          <div className="sx-wizard-head">
+            <div>
+              <div className="sx-label">Form W-2 · 2026</div>
+              <h1 className="sx-wizard-title">Create a W-2</h1>
+            </div>
+            <ol className="sx-stepper" aria-label="Steps">
+              {[1, 2, 3, 4].map((i) => {
+                const current = this.state.step === i;
+                const done = this.state.stepsCompleted[i] && i < this.state.step;
+                const reachable = this.canGoTo(i);
+                return (
+                  <li key={i} className={`sx-stepper-item ${current ? "is-current" : ""} ${done ? "is-done" : ""}`}>
+                    <button
+                      type="button"
+                      onClick={reachable && !current ? () => this.goToStep(i) : undefined}
+                      disabled={!reachable && !current}
+                      aria-current={current ? "step" : undefined}
+                    >
+                      <span className="sx-stepper-num">{done ? <i className="fa fa-check" /> : i}</span>
+                      <span className="sx-stepper-label">{STEP_LABELS[i]}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
           </div>
-
-          {/* Progress */}
-          <div className="w2-progress-card">
-            {this.state.step < TOTAL_STEPS ? (
-              <p style={{ marginBottom: 4 }}>
-                Step {this.state.step} of {TOTAL_STEPS} &mdash; Fill in your W-2 details
-              </p>
-            ) : (
-              <p style={{ marginBottom: 4 }}>
-                Review &amp; create your W-2
-                <i className="fa fa-check" style={{ color: "var(--color-success)", fontSize: 18, marginLeft: 8 }}></i>
-              </p>
-            )}
-            <ProgressBar>
-              <ProgressBar variant="primary" now={progress} key={1} />
-            </ProgressBar>
-          </div>
+          <div className="dx-progress w2-progress" aria-hidden="true"><span style={{ width: `${progress}%` }} /></div>
 
           {/* Form step */}
           <div

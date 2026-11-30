@@ -93,6 +93,12 @@ app.use("/api/blogs", require("./routes/blogs"));
 app.use("/api/sendmails", require("./routes/sendmails"));
 app.use("/api/reviews", require("./routes/review"));
 app.use("/api/paystub", require("./routes/paystub"));
+app.use("/api/verify", require("./routes/verify"));
+// Short link printed in the stub's QR code.
+app.get("/v/:code", (req, res) => {
+  const code = String(req.params.code || "").replace(/[^0-9A-Za-z-]/g, "").slice(0, 40);
+  res.redirect(302, `/verify/${code}`);
+});
 app.use("/api/states", require("./routes/states"));
 app.use("/api/w2-wizard", require("./routes/w2-wizard"));
 app.use("/api/stripe/webhook", require("./routes/stripe-webhook"));

@@ -7,6 +7,8 @@ import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
 import moment from "moment";
 import AC from "../../../redux/actions/actionCreater";
+import { Panel } from "../../surface/Panel";
+import { IconCalendar, IconMoney, IconDocument } from "../../surface/Icons";
 import { connect } from "react-redux";
 import {
   FormControlLabel,
@@ -39,7 +41,7 @@ function Step3(props) {
     []
   );
   const resolver = useYupValidationResolver(validationSchema);
-  const { handleSubmit, register, errors } = useForm({
+  const { handleSubmit, register, errors, watch } = useForm({
     defaultValues: validationSchema.cast({ employment_status: props.paid }),
     resolver,
   });
@@ -250,8 +252,23 @@ function Step3(props) {
     return momentDate.format(displayFormat);
   };
 
+
+  // Feeds the pay calendar drawing beside the form.
+  const PERIODS_PER_YEAR = { Daily: 260, Weekly: 52, "Bi-Weekly": 26, "Semi-Monthly": 24, Monthly: 12, Quaterly: 4, "Semi-Anually": 2, Annually: 1 };
+  const perPeriodPreview = Number(watch("hourly_rate") || 0) * Number(hoursWorked[0] || watch("hours_worked_per_payPeriod") || 0);
+  useEffect(() => {
+    if (!props.onPreview) return;
+    const periods = payDate.map((end, i) => {
+      const start = i === 0 ? moment(startDate) : moment(payDate[i - 1]).add(1, "day");
+      const paid = moment(getPayDate(end, "DD/MM/YYYY"), "DD/MM/YYYY");
+      return { start: start.format("MMM D"), end: moment(end).format("MMM D, YYYY"), payDate: paid.format("MMM D, YYYY"), year: paid.year() };
+    });
+    props.onPreview({ periods, perPeriod: Number.isFinite(perPeriodPreview) ? perPeriodPreview : 0, frequency: props.payFrequency });
+  }, [payDate, startDate, perPeriodPreview, props.payFrequency]);
+
   return (
     <form onSubmit={handleSubmit(onSubmit)}>
+      <Panel className="sx-panel-single" icon={<IconCalendar />} label="Pay periods" title={props.payFrequency ? `${props.payFrequency} pay` : "Pay and schedule"} tag={payDate.length + (payDate.length === 1 ? " stub" : " stubs")} tagTone="info">
       <div className="form-group required" style={{ width: "100%" }}>
         <label htmlFor="hourly_rate" className="label-input">
           Hourly Rate
@@ -500,7 +517,8 @@ function Step3(props) {
         </div>
       ) : null}
 
-      <hr />
+      </Panel>
+      <Panel className="sx-panel-single" icon={<IconMoney />} label="Additions and deductions" title="Extra pay and deductions" tag="Optional" tagTone="muted">
 
       <div className="form-group">
         <div className="row">
@@ -865,6 +883,8 @@ function Step3(props) {
           );
         })}
       </div>
+      </Panel>
+      <Panel className="sx-panel-single" icon={<IconDocument />} label="Check numbers" title="One per pay date" tag="Required" tagTone="warn">
       <div className="form-group ">
         <label htmlFor="checkNumbers" className="label-input">
           Check Numbers
@@ -919,6 +939,7 @@ function Step3(props) {
           );
         })}
       </div>
+      </Panel>
       <div className="form-group required">
         <label className="custom-control custom-checkbox">
           <input
@@ -935,16 +956,12 @@ function Step3(props) {
           </label>
         </label>
       </div>
-      <div className="text-center mt-4">
-        <button type="submit" className="btn btn-secondary">
-          Review Your Stub <i className="fa fa-chevron-right"></i>
+      <div className="sx-nav">
+        <span />
+        <button type="submit" className="sx-btn is-primary">
+          <span className="sx-btn-text">Review your stub</span>
+          <i className="fa fa-chevron-right"></i>
         </button>
-        <p className="text-muted mt-3">
-          <small>
-            You can always go back to the previous step to edit your
-            information!
-          </small>
-        </p>
       </div>
     </form>
   );

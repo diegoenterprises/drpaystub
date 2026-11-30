@@ -6,6 +6,7 @@ const sharp = require("sharp");
 const QRCode = require("qrcode");
 const { detectImageType } = require("../middlewares/safeImageUpload");
 const { readCompanyLogo } = require("./company-logo");
+const { verificationUrl, shortVerificationUrl, formatCode } = require("./verification");
 
 // ─── Saurellius Logo (SVG → PNG buffer, cached at module load) ──────────────
 var _logoBuffer = null;
@@ -149,6 +150,49 @@ const MAILER_GUIDES = Object.freeze({
 const STATEMENT_AREA = Object.freeze({ x: 48, y: 44, width: 516, bottom: 486 });
 const VOUCHER_AREA = Object.freeze({ x: 48, y: 570, width: 516, bottom: 786 });
 
+// The standard (digital) layout: the original design at full size, with one
+// dashed line above the check.
+const STANDARD_STATEMENT_AREA = Object.freeze({ x: 30, y: 14, width: 552, bottom: 545 });
+const STANDARD_VOUCHER_AREA = Object.freeze({ x: 30, y: 561, width: 552, bottom: 784 });
+const STANDARD_TEAR_LINE_Y = 555;
+
+const FORMATS = Object.freeze(["standard", "mailer"]);
+
+/** Layout choice from the request: { format, printGuides }. */
+function normalizeLayout(options) {
+  const o = options || {};
+  const format = FORMATS.includes(o.format) ? o.format : "standard";
+  return {
+    format,
+    // Tear and fold lines are printed on the mailer layout unless the stock is
+    // already perforated.
+    printGuides: format === "mailer" ? o.printGuides !== false && o.printGuides !== "false" && o.printGuides !== "0" : false,
+    verification: o.verification || null,
+    preview: Boolean(o.preview),
+  };
+}
+
+// The original single tear line and side marks of the standard layout.
+function drawStandardGuides(doc) {
+  var R = 582;
+  doc.save();
+  doc.dash(5, { space: 3 });
+  doc.moveTo(30, STANDARD_TEAR_LINE_Y).lineTo(R, STANDARD_TEAR_LINE_Y).lineWidth(0.7).strokeColor([102, 102, 102]).stroke();
+  doc.undash();
+  doc.restore();
+  doc.save();
+  doc.rotate(90, { origin: [R + 10, 210] });
+  doc.font("Helvetica").fontSize(6).fillColor([102, 102, 102]);
+  doc.text("\u00A9 2024, 2025, 2026, SAURELLIUS", R + 7, 210, { lineBreak: false });
+  doc.restore();
+  doc.save();
+  doc.rotate(90, { origin: [R + 10, 470] });
+  doc.font("Helvetica-Bold").fontSize(7).fillColor([0, 0, 0]);
+  doc.text("TEAR HERE", R + 7, 479, { lineBreak: false });
+  doc.moveTo(R + 7, 470).lineTo(R + 13, 470).lineTo(R + 10, 475.5).closePath().fill([0, 0, 0]);
+  doc.restore();
+}
+
 function perforation(doc, x1, y1, x2, y2) {
   doc.save();
   doc.dash(3, { space: 2 });
@@ -232,7 +276,9 @@ function statementBottom(params) {
   return Math.max(left, right, 150);
 }
 
-function drawPaystub(doc, params, template, qrBuffer) {
+function drawPaystub(doc, params, template, qrBuffer, layoutOptions) {
+  var layout = normalizeLayout(layoutOptions);
+  var mailer = layout.format === "mailer";
   var tpl = template || 1;
   var theme = TEMPLATE_THEMES[tpl] || TEMPLATE_THEMES[1];
 
@@ -265,7 +311,7 @@ function drawPaystub(doc, params, template, qrBuffer) {
   // ══════════════════════════════════════════════════════════════
   // Drawn in the original design coordinates, fitted between the top tear
   // strip and the strip above the check (STATEMENT_AREA).
-  var fit1 = fitTransform(STATEMENT_AREA, L, R - L, 14, statementBottom(params));
+  var fit1 = fitTransform(mailer ? STATEMENT_AREA : STANDARD_STATEMENT_AREA, L, R - L, 14, statementBottom(params));
   doc.save();
   doc.translate(fit1.tx, fit1.ty);
   doc.scale(fit1.scale);
@@ -492,7 +538,7 @@ function drawPaystub(doc, params, template, qrBuffer) {
   // Drawn in the original design coordinates (561 to 784), fitted below the
   // tear strip under the check perforation (VOUCHER_AREA).
   y = 561;
-  var fit2 = fitTransform(VOUCHER_AREA, L, R - L, 561, 784);
+  var fit2 = fitTransform(mailer ? VOUCHER_AREA : STANDARD_VOUCHER_AREA, L, R - L, 561, 784);
   doc.save();
   doc.translate(fit2.tx, fit2.ty);
   doc.scale(fit2.scale);
@@ -597,8 +643,29 @@ function drawPaystub(doc, params, template, qrBuffer) {
 
   // Check number (red, right-aligned)
   var checkNumber = params.check_number || ("D" + Math.floor(100000 + Math.random() * 900000));
+  // Verification QR code in the clear corner of the check (quiet zone kept
+  // white); the check number sits to its left.
+  var QR_SIZE = 46;
+  var qrX = R - QR_SIZE;
+  var qrY = y - 2;
+  if (layout.verification && layout.verification.qrBuffer) {
+    doc.image(layout.verification.qrBuffer, qrX, qrY, { width: QR_SIZE, height: QR_SIZE });
+  } else {
+    doc.save();
+    doc.dash(2, { space: 2 });
+    doc.rect(qrX + 2, qrY + 2, QR_SIZE - 4, QR_SIZE - 4).lineWidth(0.6).strokeColor(GRAY).stroke();
+    doc.undash();
+    doc.restore();
+    doc.font("Helvetica").fontSize(4.4).fillColor(GRAY);
+    doc.text("Verification QR code issued with the final document", qrX + 4, qrY + 13, { width: QR_SIZE - 8, align: "center" });
+  }
+  doc.save();
+  doc.rotate(-90, { origin: [qrX - 4, qrY + QR_SIZE / 2] });
+  doc.font("Helvetica-Bold").fontSize(4.4).fillColor(GRAY);
+  doc.text("SCAN TO VERIFY", qrX - 4 - QR_SIZE / 2, qrY + QR_SIZE / 2 - 2.2, { width: QR_SIZE, align: "center", lineBreak: false });
+  doc.restore();
   doc.font("Helvetica-Bold").fontSize(22).fillColor(RED_CHECK);
-  doc.text(String(checkNumber), R - 160, y, { width: 150, align: "right", lineBreak: false });
+  doc.text(String(checkNumber), R - 170, y, { width: 150 - QR_SIZE + 4, align: "right", lineBreak: false });
 
   // Employee name + state (left)
   y += 8;
@@ -675,14 +742,9 @@ function drawPaystub(doc, params, template, qrBuffer) {
     } catch (e) { /* signature not available, skip */ }
   }
 
-  // QR code (if company website provided)
-  if (qrBuffer && params.company_website) {
-    var qrSize = 52;
-    var qrX = R - qrSize - 2;
-    var qrY = y - 8;
-    doc.image(qrBuffer, qrX, qrY, { width: qrSize, height: qrSize });
-    doc.font("Helvetica").fontSize(4.5).fillColor(GRAY);
-    doc.text(params.company_website.replace(/^https?:\/\//, "").replace(/\/$/, ""), qrX - 30, qrY + qrSize + 2, { width: qrSize + 60, align: "center", lineBreak: false });
+  if (params.company_website) {
+    doc.font("Helvetica").fontSize(6).fillColor(GRAY);
+    doc.text(fitLabel(doc, String(params.company_website).replace(/^https?:\/\//, "").replace(/\/$/, ""), 200), L + 62, y + 35, { lineBreak: false });
   }
 
   // Bottom security bar
@@ -699,18 +761,23 @@ function drawPaystub(doc, params, template, qrBuffer) {
 
   // Provenance: says plainly, on the page, what produced this statement.
   doc.font("Helvetica").fontSize(6).fillColor(GRAY);
-  doc.text(PROVENANCE_LINE, L, Math.min(y + 19, 778), { width: barW, align: "center", lineBreak: false });
+  var provenance = PROVENANCE_LINE;
+  if (layout.verification && layout.verification.displayCode) {
+    provenance += " Verify at drpaystub.net/verify, code " + layout.verification.displayCode + ".";
+  }
+  doc.text(provenance, L, Math.min(y + 19, 778), { width: barW, align: "center", lineBreak: false });
   doc.restore(); // end of the check block
 
-  drawMailerGuides(doc);
+  if (!mailer) drawStandardGuides(doc);
+  else if (layout.printGuides) drawMailerGuides(doc);
 }
 
 // ─── Create Preview PDF ──────────────────────────────────────────────────────
 // Generates a preview PDF using PDFKit with built-in Helvetica fonts.
 // This replaces the old SVG→sharp→PNG pipeline.
 
-async function createHighResImage(outputPath, params, template) {
-  return new Promise(async function(resolve, reject) {
+async function createHighResImage(outputPath, params, template, layoutOptions) {
+  return new Promise(function(resolve, reject) {
     // If params is not an object (legacy HTML string), create minimal PDF
     if (typeof params !== "object" || params === null || Buffer.isBuffer(params)) {
       var simpleDoc = new PDFDocument({ size: "letter", margin: 50 });
@@ -722,16 +789,6 @@ async function createHighResImage(outputPath, params, template) {
       return;
     }
 
-    // Generate QR code buffer if company website is provided
-    var qrBuffer = null;
-    if (params.company_website) {
-      try {
-        var url = params.company_website;
-        if (!/^https?:\/\//i.test(url)) url = "https://" + url;
-        qrBuffer = await QRCode.toBuffer(url, { type: "png", width: 200, margin: 1, color: { dark: "#000000", light: "#ffffff" } });
-      } catch (e) { /* skip QR if generation fails */ }
-    }
-
     var doc = new PDFDocument({
       size: "letter",
       margins: { top: 0, bottom: 0, left: 0, right: 0 },
@@ -741,7 +798,7 @@ async function createHighResImage(outputPath, params, template) {
     });
 
     var stream = doc.pipe(fs.createWriteStream(outputPath));
-    drawPaystub(doc, params, template, qrBuffer);
+    drawPaystub(doc, params, template, null, { ...(layoutOptions || {}), verification: null, preview: true });
 
     // Add PREVIEW watermark overlay (only on preview, not final download)
     var pages = doc.bufferedPageRange();
@@ -776,13 +833,25 @@ async function createHighResImage(outputPath, params, template) {
 
 async function generateSecurePDF(imagePath, outputPath, params, options) {
   // imagePath is kept for backward API compatibility; the page is drawn directly.
-  var qrBuffer = null;
-  if (params.company_website) {
+  // options.verification = { code } adds the verification QR code; the URL is
+  // built here so the printed code and the QR always agree.
+  var layoutOptions = { format: options && options.format, printGuides: options && options.printGuides };
+  if (options && options.verification && options.verification.code) {
+    var code = options.verification.code;
+    var url = verificationUrl(code);
+    // The QR holds the short form in capitals (QR "alphanumeric" mode), which
+    // gives a smaller, sturdier pattern; /v/ redirects to /verify/. Error
+    // correction "Q" (25%) so a fold, a crease or toner wear still scans.
+    var qrText = shortVerificationUrl(code);
+    var qrOptions = { type: "png", errorCorrectionLevel: "Q", width: 400, margin: 2, color: { dark: "#000000", light: "#ffffff" } };
+    var qrPng;
     try {
-      var qrUrl = params.company_website;
-      if (!/^https?:\/\//i.test(qrUrl)) qrUrl = "https://" + qrUrl;
-      qrBuffer = await QRCode.toBuffer(qrUrl, { type: "png", width: 200, margin: 1, color: { dark: "#000000", light: "#ffffff" } });
-    } catch (e) { /* skip QR if generation fails */ }
+      qrPng = await QRCode.toBuffer([{ data: qrText, mode: "alphanumeric" }], qrOptions);
+    } catch (qrErr) {
+      // Any character outside the alphanumeric set: byte mode still scans.
+      qrPng = await QRCode.toBuffer(qrText, qrOptions);
+    }
+    layoutOptions.verification = { code: code, url: url, displayCode: formatCode(code), qrBuffer: qrPng };
   }
 
   return new Promise(function(resolve, reject) {
@@ -813,7 +882,7 @@ async function generateSecurePDF(imagePath, outputPath, params, options) {
 
     var stream = doc.pipe(fs.createWriteStream(outputPath));
     var tplNum = (options && options.template) || params._template || 1;
-    drawPaystub(doc, params, tplNum, qrBuffer);
+    drawPaystub(doc, params, tplNum, null, layoutOptions);
     doc.end();
 
     stream.on("finish", function() {
@@ -831,6 +900,8 @@ function fixFontReferences(html) { return html; }
 
 module.exports = {
   MAILER_GUIDES,
+  FORMATS,
+  normalizeLayout,
   STATEMENT_AREA,
   VOUCHER_AREA,
   fitTransform,

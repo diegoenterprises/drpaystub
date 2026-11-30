@@ -23,6 +23,7 @@ export const Checkout = ({
   amount,
   paystubId,
   template,
+  downloadQuery,
   setPaymentStatus,
   paydates,
 }) => {
@@ -213,6 +214,7 @@ export const Checkout = ({
             <CheckoutForm
               paystubId={paystubId}
               template={template}
+              downloadQuery={downloadQuery}
               secret={secret}
               amount={displayAmount}
             />

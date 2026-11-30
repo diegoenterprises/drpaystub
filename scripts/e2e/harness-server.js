@@ -52,7 +52,15 @@ const W2Record = {
   findOne(query) { const doc = [...w2Store.values()].find((d) => matches(d, query)) || null; return { lean: async () => doc, then: (r) => r(doc) }; },
   find(query) { const docs = [...w2Store.values()].filter((d) => matches(d, query)); const chain = { select: () => chain, sort: () => chain, lean: async () => docs }; return chain; },
 };
-const User = { findById() { const chain = { select: () => chain, lean: async () => null, then: (res) => res(null), catch: () => chain }; return chain; }, findByIdAndUpdate: async () => null };
+const verifyStore = new Map();
+const StubVerification = {
+  async create(fields) { if (verifyStore.has(fields.code)) { const e = new Error("duplicate"); e.code = 11000; throw e; } const doc = { _id: new mongoose.Types.ObjectId(), createdAt: new Date(), status: "valid", lookups: 0, ...fields }; verifyStore.set(fields.code, doc); return doc; },
+  findOneAndUpdate(query, update) { const doc = verifyStore.get(query.code) || null; if (doc) { if (update.$inc) doc.lookups += 1; Object.assign(doc, update.$set || {}); } return { lean: async () => doc, then: (r) => r(doc) }; },
+};
+const User = {
+  findById() { const p = Promise.resolve(null); p.select = () => p; p.lean = () => p; return p; },
+  findByIdAndUpdate: async () => null,
+};
 
 const intents = new Map();
 const calls = { created: [], retrieved: [] };
@@ -73,6 +81,7 @@ Module._load = function (request, parent, isMain) {
   if (resolved === path.join(REPO, "models/Paystub.js")) return Paystub;
   if (resolved === path.join(REPO, "models/user.js")) return { User };
   if (resolved === path.join(REPO, "models/W2Record.js")) return W2Record;
+  if (resolved === path.join(REPO, "models/StubVerification.js")) return StubVerification;
   return originalLoad.apply(this, arguments);
 };
 
@@ -86,10 +95,17 @@ app.use(express.static(path.join(REPO, "public")));
 app.use(express.static(path.join(REPO, "assets")));
 app.use("/api/paystub", require(path.join(REPO, "routes/paystub")));
 app.use("/api/w2-wizard", require(path.join(REPO, "routes/w2-wizard")));
+app.use("/api/verify", require(path.join(REPO, "routes/verify")));
 app.post("/__test/w2-mark-paid/:id", (req, res) => { const doc = w2Store.get(req.params.id); const it = doc && intents.get(doc.paymentIntentId); if (!it) return res.status(404).json({ ok: false }); it.status = "succeeded"; it.amount_received = Number(req.query.amount || it.amount); res.json({ ok: true }); });
 // test-only hooks
 app.post("/__test/mark-paid/:id", (req, res) => { const doc = store.get(req.params.id); const it = doc && intents.get(doc.params.paymentIntentId); if (!it) return res.status(404).json({ ok: false }); it.status = "succeeded"; it.amount_received = Number(req.query.amount || it.amount); res.json({ ok: true, intent: it }); });
-app.get("/__test/state", (req, res) => res.json({ paystubs: [...store.values()].map((d) => ({ id: String(d._id), paymentStatus: d.params.paymentStatus, paidVia: d.params.paidVia, paymentIntentId: d.params.paymentIntentId, freeAccess: d.params.freeAccess, worker_type: d.params.worker_type, employee_county: d.params.employee_county, pay_frequency: d.params.pay_frequency, pay_dates: d.params.pay_dates, actual_pay_dates: d.params.actual_pay_dates, annual_salary: d.params.annual_salary, keys: Object.keys(d.params) })), intents: [...intents.values()], created: calls.created }));
+app.get("/__test/state", (req, res) => res.json({ paystubs: [...store.values()].map((d) => ({ id: String(d._id), paymentStatus: d.params.paymentStatus, paidVia: d.params.paidVia, paymentIntentId: d.params.paymentIntentId, freeAccess: d.params.freeAccess, worker_type: d.params.worker_type, employee_county: d.params.employee_county, noOfDependants: d.params.noOfDependants, w4_extra_withholding: d.params.w4_extra_withholding, w4_multiple_jobs: d.params.w4_multiple_jobs, pay_frequency: d.params.pay_frequency, pay_dates: d.params.pay_dates, actual_pay_dates: d.params.actual_pay_dates, annual_salary: d.params.annual_salary, keys: Object.keys(d.params) })), intents: [...intents.values()], created: calls.created }));
+// Signed-in demo user for dashboard screenshots (token from /__test/login).
+const demoUser = { _id: "6b0c0000000000000000beef", firstName: "April", lastName: "Justice", email: "owner@example.com", role: "user", createdAt: "2025-03-02T00:00:00.000Z", phoneNumber: "", image: "" };
+const jwtLib = require(path.join(REPO, "node_modules/jsonwebtoken"));
+app.get("/__test/login", (req, res) => res.json({ token: jwtLib.sign({ payload: { user: demoUser._id } }, process.env.JWT_SECRET) }));
+app.get("/api/auth/get-user", (req, res) => res.json(demoUser));
+app.get("/api/auth/get-paystubs", (req, res) => res.json([...store.values()].filter((d) => d.params.paymentStatus === "success").reverse()));
 app.all("/api/*", (req, res) => res.status(404).json({ message: "not available in the local harness" }));
 const BUILD = process.env.CLIENT_BUILD || "/tmp/client-build-e2e";
 app.use(express.static(BUILD));

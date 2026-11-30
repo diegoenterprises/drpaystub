@@ -12,6 +12,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 1500 } })).newPage();
   const out = { problems: [] };
   page.on("pageerror", (e) => { if (!/Stripe\.js/.test(e.message)) out.problems.push(e.message); });
+  page.on("response", async (r) => { if (r.url().includes("w2-wizard/preview")) console.log("PREVIEW", r.status(), (await r.text().catch(() => "")).slice(0, 300)); });
   await page.goto(BASE + "/w2-wizard");
   const gate = page.locator(".w2-auth-gate input[type=checkbox]");
   if (await gate.count()) {
@@ -40,14 +41,17 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.click('button:has-text("Back to wages")');
   await page.waitForSelector('[name="box14bCode1"]');
   await fill("box14bCode1", "102");
-  await page.locator('.btn-secondary').last().click();
-  await page.waitForSelector('iframe[title="W-2 Preview"]', { timeout: 30000 });
+  await page.locator('.w2-nav-buttons .btn-secondary').last().click();
+  await page.waitForSelector('iframe[title="W-2 Preview"]', { timeout: 30000 }).catch(async (e) => {
+    console.log("STATE", (await page.locator(".w2-form-card").first().innerText().catch(() => "")).slice(0, 800));
+    throw e;
+  });
   out.previewSrc = await page.locator('iframe[title="W-2 Preview"]').getAttribute("src");
   await page.fill('input[placeholder="Promo code"]', "LOCAL-E2E-CODE");
   await page.click('button:has-text("Apply")');
-  await page.waitForSelector('.w2-form-card button.btn-secondary >> text=/Download/i', { timeout: 60000 }).catch(() => out.problems.push("no download button after the promo code"));
+  await page.waitForSelector('.w2-done button >> text=/Download/i', { timeout: 60000 }).catch(() => out.problems.push("no download button after the promo code"));
   await page.evaluate(() => { window.open = (u) => { window.__opened = u; return null; }; });
-  const dl = page.locator('.w2-form-card button.btn-secondary', { hasText: /Download/i });
+  const dl = page.locator('.w2-done button', { hasText: /Download/i });
   if (await dl.count()) { await dl.first().click(); out.downloadUrl = await page.evaluate(() => window.__opened); }
   await page.screenshot({ path: path.join(SHOTS, "w2-2-done.png"), fullPage: true });
   out.bodyAfterPayment = (await page.locator(".w2-form-card").innerText()).replace(/\s+/g, " ").slice(0, 300);
