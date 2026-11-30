@@ -149,7 +149,7 @@ test("final documents require a verified payment or an explicit free grant", () 
   assert.match(routes, /router\.get\("\/test-email",\s*auth\(\),\s*roleCheck\("admin"\)/);
 });
 
-test("W-2 wizard: the reviewed 2026 paper W-2 routes are open; EFW2 export stays closed", () => {
+test("W-2 wizard: the reviewed 2026 paper W-2 and TY2026 EFW2 routes are open; the old GET e-file stays closed", () => {
   const gate = createTaxProductGate("w2Wizard");
   const routes = declaredRoutes("routes/w2-wizard.js");
   assert.ok(routes.length > 0);
@@ -161,6 +161,7 @@ test("W-2 wizard: the reviewed 2026 paper W-2 routes are open; EFW2 export stays
     "POST /generate",
     "GET /prefill-from-paystubs",
     "GET /file/:name",
+    "POST /efile",
   ]);
   for (const route of routes) {
     const key = `${route.method} ${route.path}`;

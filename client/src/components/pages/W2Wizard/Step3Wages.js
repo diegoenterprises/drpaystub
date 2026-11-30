@@ -110,6 +110,18 @@ const Step3Wages = ({ data, onField, onCheckbox, goToStep }) => {
           <div className="col-md-6">
             <MoneyInput label="Nonqualified plans" boxLabel="Box 11" name="box11" value={data.box11} onChange={handleChange} />
           </div>
+          {Number(String(data.box11 || "").replace(/[$,]/g, "")) > 0 && (
+            <div className="col-md-6">
+              <div className="form-group">
+                <label>Box 11 plan type (for the SSA e-file)</label>
+                <select className="form-control" name="box11Type" value={data.box11Type || ""} onChange={handleChange}>
+                  <option value="">Choose</option>
+                  <option value="457">Section 457 distribution or contribution</option>
+                  <option value="non457">Not section 457</option>
+                </select>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* ── Box 12 ── */}

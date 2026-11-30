@@ -42,6 +42,8 @@ const ALLOWLISTS = Object.freeze({
     Object.freeze({ method: "POST", path: "/redeem-coupon" }),
     Object.freeze({ method: "POST", path: "/generate" }),
     Object.freeze({ method: "GET", path: "/prefill-from-paystubs" }),
+    // Tax year 2026 EFW2 file (SSA Pub. 42-007), built by services/w2/efw2.js.
+    Object.freeze({ method: "POST", path: "/efile" }),
     // File names are checked again inside the route (random 128-bit names only).
     Object.freeze({ method: "GET", pathPattern: /^\/file\/w2-[a-z0-9-]+\.(?:pdf|zip)$/ }),
   ]),

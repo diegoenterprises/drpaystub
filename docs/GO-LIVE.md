@@ -96,9 +96,10 @@ The preflight also checks that `https://drpaystub.net/V/<code>` reaches the veri
 3. Scan the QR code on the check with a phone. Pass: the verify page shows **Issued** with the employer, pay date and net pay.
 4. On the verify page, drop the downloaded PDF into **Check the file**. Pass: **File matches**.
 5. Create a W-2 with the W-2 promo code. Pass: the ZIP downloads.
+6. In My W-2s, fill the SSA e-file form and download the file. Pass: a .txt file whose lines are all 512 characters (`awk '{ print length($0) }' W2REPORT_*.txt | sort -u` prints 513, counting the carriage return).
 
 ## Open items after launch
 
 - **Federal 2027 withholding tables.** They are the IRS early-release draft of Publication 15-T (2027). Compare them with the final publication when the IRS posts it (expected in December). A check is scheduled for Dec 14.
-- **W-2 e-file (EFW2).** The export stays closed. Users file Copy A through SSA Business Services Online.
+- **W-2 e-file (EFW2).** Open for tax year 2026. Before the first real upload, run one file through SSA's AccuWage Online inside BSO (free) to confirm SSA accepts it.
 - **Verification revocation.** Admins revoke a code with `POST /api/verify/<code>/revoke` and a JSON body `{ "reason": "…" }` (signed in as admin). The verify page then shows **Revoked**.

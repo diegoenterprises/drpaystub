@@ -89,7 +89,7 @@ Every generated PDF is individually password-protected, digitally watermarked, a
 - **All W-2 boxes** -- Boxes 1-20 including state/local wages, tips, deferred comp, and Box 12/13/14
 - **Pre-fill from paystubs** -- auto-populates W-2 data from existing paystub history
 - **SSA BSO portal link** -- one-click access to the Social Security Administration's free filing portal
-- **Copy A notice** -- after purchase, points users to SSA Business Services Online to file Copy A
+- **SSA e-file (EFW2, TY2026)** -- My W-2s builds the wage file for BSO upload from selected paid W-2s
 
 ### Security & Compliance
 - **Password-protected PDFs** -- each stub locked with a unique password (`LASTNAME` + last 4 SSN + pay period start date `MMDDYYYY`)
@@ -318,7 +318,7 @@ LASTNAME + LAST4SSN + MMDDYYYY
 
 ## W-2 E-Filing (EFW2 Format)
 
-> **Closed.** The EFW2 export is switched off until it is rebuilt and checked against the 2026 SSA specification (Publication 42-007). Users file Copy A through SSA Business Services Online. The description below is kept for that rebuild.
+> **Tax year 2026 rebuild.** `services/w2/efw2.js` writes the TY2026 layout of SSA Publication 42-007 (dated 11/12/2026): RA, RE, RW, RO, RT, RU, RF, with the new Employer Signature PIN, box 14b tipped occupation codes and codes TA/TP/TT. RS/RV are not written. Users pick W-2s in My W-2s and download the file (`POST /api/w2-wizard/efile`). Layout notes: `docs/certification/efw2/`. The older notes below predate the rebuild.
 
 The platform generates SSA-compliant EFW2 files per SSA Publication No. 31-011:
 

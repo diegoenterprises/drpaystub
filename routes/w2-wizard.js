@@ -14,7 +14,7 @@ const { buildFillData, renderW2 } = require("../services/w2/form");
 const { TAX_YEAR, SOCIAL_SECURITY } = require("../services/w2/rules-2026");
 
 // Reviewed routes only (see middlewares/taxCertificationContainment.js).
-// The 2026 paper Form W-2 is open; the EFW2 e-file export stays closed.
+// The 2026 paper Form W-2 and the 2026 EFW2 e-file (POST /efile) are open.
 router.use(createTaxProductGate("w2Wizard"));
 
 // ─── Stripe Setup ────────────────────────────────────────────────────────────
@@ -255,252 +255,59 @@ router.get("/file/:name", async (req, res) => {
   return res.sendFile(filePath);
 });
 
-// ─── EFW2 E-File Download ────────────────────────────────────────────────────
-// Generates an EFW2-format text file (SSA specification) from a saved W-2 record.
-// User can upload this file to SSA's Business Services Online (BSO) portal.
+// ─── EFW2 e-file (SSA Business Services Online) ─────────────────────────────
+// Builds the tax year 2026 EFW2 wage file (SSA Pub. 42-007) from the user's own
+// paid W-2s. The employer uploads it at SSA BSO instead of paper Copy A.
+const { buildEfw2File } = require("../services/w2/efw2");
+const EFILE_MAX_W2S = 500;
 
-function pad(str, len, char = " ", right = false) {
-  const s = String(str || "").substring(0, len);
-  return right ? s.padEnd(len, char) : s.padStart(len, char);
-}
-function rpad(str, len) { return pad(str, len, " ", true); }
-function lpad(str, len, char = "0") { return pad(str, len, char, false); }
-function moneyField(val, len) {
-  const cents = Math.round(parseFloat(val || 0) * 100);
-  return lpad(String(cents), len, "0");
-}
-function cleanSSN(ssn) { return (ssn || "").replace(/\D/g, "").substring(0, 9).padEnd(9, "0"); }
-function cleanEIN(ein) { return (ein || "").replace(/\D/g, "").substring(0, 9).padEnd(9, "0"); }
-
-function buildEFW2(record, submitterInfo) {
-  const d = record.formData || record;
-  const taxYear = (d.taxYear || record.taxYear || new Date().getFullYear()).toString().substring(0, 4);
-  const lines = [];
-
-  // ─── RA Record: Submitter ───
-  let ra = "RA";
-  ra += cleanEIN(submitterInfo.ein || d.employerEIN);             // 3-11: Submitter EIN
-  ra += rpad("", 8);                                               // 12-19: User ID (blank if not assigned)
-  ra += rpad("", 4);                                               // 20-23: Software vendor code
-  ra += rpad("", 5);                                               // 24-28: Blanks
-  ra += "0";                                                       // 29: Resub indicator (0=original)
-  ra += rpad("", 6);                                               // 30-35: Resub WFID
-  ra += rpad("", 2);                                               // 36-37: Software code
-  ra += rpad(submitterInfo.name || d.employerName, 57);            // 38-94: Submitter name
-  ra += rpad(submitterInfo.address || d.employerAddress1 || "", 22); // 95-116: Street address
-  ra += rpad(submitterInfo.city || d.employerCity || "", 22);      // 117-138: City
-  ra += rpad(submitterInfo.state || d.employerState || "", 2);     // 139-140: State
-  ra += rpad(submitterInfo.zip || d.employerZip || "", 5);         // 141-145: ZIP
-  ra += rpad("", 4);                                               // 146-149: ZIP ext
-  ra += rpad("", 23);                                              // 150-172: Blanks
-  ra += rpad(submitterInfo.name || d.employerName, 57);            // 173-229: Contact name
-  ra += rpad(submitterInfo.phone || "", 15);                       // 230-244: Contact phone
-  ra += rpad(submitterInfo.phoneExt || "", 5);                     // 245-249: Phone ext
-  ra += rpad("", 3);                                               // 250-252: Blanks
-  ra += rpad(submitterInfo.email || "", 40);                       // 253-292: Contact email
-  ra += rpad("", 3);                                               // 293-295: Blanks
-  ra += rpad("", 10);                                              // 296-305: Contact fax
-  ra += rpad("", 1);                                               // 306: Blanks
-  ra += "L";                                                       // 307: Preparer code (L=self-prepared)
-  ra += rpad("", 205);                                             // 308-512: Blanks
-  lines.push(ra);
-
-  // ─── RE Record: Employer ───
-  let re = "RE";
-  re += taxYear;                                                   // 3-6: Tax year
-  re += " ";                                                       // 7: Agent indicator
-  re += cleanEIN(d.employerEIN);                                   // 8-16: Employer EIN
-  re += rpad("", 9);                                               // 17-25: Agent EIN
-  re += " ";                                                       // 26: Terminating business
-  re += rpad("", 4);                                               // 27-30: Establishment number
-  re += rpad("", 9);                                               // 31-39: Other EIN
-  re += rpad(d.employerName || "", 57);                            // 40-96: Employer name
-  re += rpad("", 57);                                              // 97-153: Location address
-  re += rpad(d.employerAddress1 || "", 22);                        // 154-175: Delivery address
-  re += rpad(d.employerCity || "", 22);                            // 176-197: City
-  re += rpad(d.employerState || "", 2);                            // 198-199: State
-  re += rpad(d.employerZip || "", 5);                              // 200-204: ZIP
-  re += rpad("", 4);                                               // 205-208: ZIP ext
-  re += rpad("K", 1);                                              // 209: Kind of employer (K=none apply)
-  re += rpad("", 4);                                               // 210-213: Blanks
-  re += rpad("", 9);                                               // 214-222: Foreign zip/postal
-  re += rpad("", 2);                                               // 223-224: Country code
-  re += rpad("", 1);                                               // 225: Employment code (R=regular)
-  re += "0";                                                       // 226: Tax jurisdiction (0=all)
-  re += " ";                                                       // 227: Third party sick pay
-  re += rpad("", 285);                                             // 228-512: Blanks
-  lines.push(re);
-
-  // ─── RW Record: Employee Wage ───
-  let rw = "RW";
-  rw += cleanSSN(d.employeeSSN);                                   // 3-11: SSN
-  rw += rpad(d.employeeFirstName || "", 15);                       // 12-26: First name
-  rw += rpad("", 15);                                              // 27-41: Middle name
-  rw += rpad(d.employeeLastName || "", 20);                        // 42-61: Last name
-  rw += rpad(d.employeeSuffix || "", 4);                           // 62-65: Suffix
-  rw += rpad(d.employeeAddress1 || "", 22);                        // 66-87: Location address
-  rw += rpad(d.employeeAddress1 || "", 22);                        // 88-109: Delivery address
-  rw += rpad(d.employeeCity || "", 22);                            // 110-131: City
-  rw += rpad(d.employeeState || "", 2);                            // 132-133: State
-  rw += rpad(d.employeeZip || "", 5);                              // 134-138: ZIP
-  rw += rpad("", 4);                                               // 139-142: ZIP ext
-  rw += rpad("", 5);                                               // 143-147: Blanks
-  rw += rpad("", 23);                                              // 148-170: Foreign state/province, zip, country
-  rw += moneyField(d.box1, 11);                                   // 171-181: Wages (Box 1)
-  rw += moneyField(d.box2, 11);                                   // 182-192: Federal tax (Box 2)
-  rw += moneyField(d.box3, 11);                                   // 193-203: SS wages (Box 3)
-  rw += moneyField(d.box4, 11);                                   // 204-214: SS tax (Box 4)
-  rw += moneyField(d.box5, 11);                                   // 215-225: Medicare wages (Box 5)
-  rw += moneyField(d.box6, 11);                                   // 226-236: Medicare tax (Box 6)
-  rw += moneyField(d.box7, 11);                                   // 237-247: SS tips (Box 7)
-  rw += moneyField(0, 11);                                        // 248-258: Advance EIC
-  rw += moneyField(d.box10, 11);                                  // 259-269: Dependent care (Box 10)
-  rw += moneyField(0, 11);                                        // 270-280: Deferred comp 401k
-  rw += moneyField(0, 11);                                        // 281-291: Deferred comp 403b
-  rw += moneyField(0, 11);                                        // 292-302: Deferred comp 408k
-  rw += moneyField(0, 11);                                        // 303-313: Deferred comp 457b
-  rw += moneyField(0, 11);                                        // 314-324: Deferred comp 501c
-  rw += rpad("", 1);                                               // 325: Blank
-  rw += moneyField(d.box11, 11);                                  // 326-336: Nonqualified plans (Box 11)
-  rw += moneyField(0, 11);                                        // 337-347: HSA
-  rw += moneyField(0, 11);                                        // 348-358: Non-qual 457
-  rw += moneyField(0, 11);                                        // 359-369: Non-qual NOT 457
-  rw += moneyField(0, 11);                                        // 370-380: Nontaxable combat pay
-  rw += rpad("", 12);                                              // 381-392: Blanks
-  rw += moneyField(0, 11);                                        // 393-403: Roth 401k
-  rw += moneyField(0, 11);                                        // 404-414: Roth 403b
-  rw += moneyField(d.box8, 11);                                   // 415-425: Allocated tips (Box 8)
-  rw += rpad("", 1);                                               // 426: Blank
-  // Box 13 checkboxes
-  rw += d.statutoryEmployee ? "1" : "0";                           // 427: Statutory employee
-  rw += "0";                                                       // 428: Deceased (not tracked)
-  rw += "0";                                                       // 429: Pension plan (not tracked)
-  rw += "0";                                                       // 430: Legal rep (not tracked)
-  rw += d.retirementPlan ? "1" : "0";                              // 431: Retirement plan
-  rw += d.thirdPartySickPay ? "1" : "0";                           // 432: Third party sick pay
-  rw += rpad("", 80);                                              // 433-512: Blanks
-  lines.push(rw);
-
-  // ─── RS Record: State Wage (if state data present) ───
-  if (d.state1) {
-    let rs = "RS";
-    rs += rpad(d.state1 || "", 2);                                  // 3-4: State code (alpha)
-    rs += rpad("", 2);                                              // 5-6: Tax entity code
-    rs += cleanSSN(d.employeeSSN);                                  // 7-15: SSN
-    rs += rpad(d.employeeFirstName || "", 15);                      // 16-30: First name
-    rs += rpad("", 15);                                             // 31-45: Middle name
-    rs += rpad(d.employeeLastName || "", 20);                       // 46-65: Last name
-    rs += rpad(d.employeeSuffix || "", 4);                          // 66-69: Suffix
-    rs += rpad(d.employeeAddress1 || "", 22);                       // 70-91: Location address
-    rs += rpad(d.employeeAddress1 || "", 22);                       // 92-113: Delivery address
-    rs += rpad(d.employeeCity || "", 22);                           // 114-135: City
-    rs += rpad(d.employeeState || "", 2);                           // 136-137: State
-    rs += rpad(d.employeeZip || "", 5);                             // 138-142: ZIP
-    rs += rpad("", 4);                                              // 143-146: ZIP ext
-    rs += rpad("", 5);                                              // 147-151: Blanks
-    rs += rpad("", 23);                                             // 152-174: Foreign data
-    rs += rpad("", 2);                                              // 175-176: Optional code
-    rs += rpad("", 6);                                              // 177-182: Reporting period
-    rs += moneyField(d.stateWages1, 11);                           // 183-193: State wages
-    rs += moneyField(d.stateTax1, 11);                             // 194-204: State tax
-    rs += rpad("", 10);                                             // 205-214: Other state data
-    rs += rpad("", 1);                                              // 215: Tax type code
-    rs += moneyField(d.localWages1, 11);                           // 216-226: Local wages
-    rs += moneyField(d.localTax1, 11);                             // 227-237: Local tax
-    rs += rpad(d.employerStateId1 || "", 20);                       // 238-257: State control number
-    rs += rpad("", 255);                                            // 258-512: Blanks
-    lines.push(rs);
-  }
-
-  // ─── RT Record: Total (one employee) ───
-  let rt = "RT";
-  rt += lpad("1", 7, "0");                                        // 3-9: Number of RW records
-  rt += moneyField(d.box1, 15);                                   // 10-24: Total wages
-  rt += moneyField(d.box2, 15);                                   // 25-39: Total fed tax
-  rt += moneyField(d.box3, 15);                                   // 40-54: Total SS wages
-  rt += moneyField(d.box4, 15);                                   // 55-69: Total SS tax
-  rt += moneyField(d.box5, 15);                                   // 70-84: Total Medicare wages
-  rt += moneyField(d.box6, 15);                                   // 85-99: Total Medicare tax
-  rt += moneyField(d.box7, 15);                                   // 100-114: Total SS tips
-  rt += moneyField(0, 15);                                        // 115-129: Advance EIC
-  rt += moneyField(d.box10, 15);                                  // 130-144: Dependent care
-  rt += moneyField(0, 15);                                        // 145-159: 401k
-  rt += moneyField(0, 15);                                        // 160-174: 403b
-  rt += moneyField(0, 15);                                        // 175-189: 408k
-  rt += moneyField(0, 15);                                        // 190-204: 457b
-  rt += moneyField(0, 15);                                        // 205-219: 501c
-  rt += rpad("", 15);                                              // 220-234: Blanks
-  rt += moneyField(d.box11, 15);                                  // 235-249: Nonqualified
-  rt += moneyField(0, 15);                                        // 250-264: HSA
-  rt += moneyField(0, 15);                                        // 265-279: Non-qual 457
-  rt += moneyField(0, 15);                                        // 280-294: Non-qual NOT 457
-  rt += moneyField(0, 15);                                        // 295-309: Combat pay
-  rt += rpad("", 15);                                              // 310-324: Blanks
-  rt += moneyField(0, 15);                                        // 325-339: Roth 401k
-  rt += moneyField(0, 15);                                        // 340-354: Roth 403b
-  rt += rpad("", 158);                                             // 355-512: Blanks
-  lines.push(rt);
-
-  // ─── RU Record: State Total (if state data present) ───
-  if (d.state1) {
-    let ru = "RU";
-    ru += lpad("1", 7, "0");                                       // 3-9: Number of RS records
-    ru += rpad("", 15);                                             // 10-24: Blanks
-    ru += rpad("", 15);                                             // 25-39: Blanks
-    ru += rpad("", 15);                                             // 40-54: Blanks
-    ru += rpad("", 15);                                             // 55-69: Blanks
-    ru += moneyField(d.stateWages1, 15);                           // 70-84: Total state wages
-    ru += moneyField(d.stateTax1, 15);                             // 85-99: Total state tax
-    ru += rpad("", 413);                                            // 100-512: Blanks
-    lines.push(ru);
-  }
-
-  // ─── RF Record: Final ───
-  let rf = "RF";
-  rf += lpad("1", 9, "0");                                        // 3-11: Number of RW records total
-  rf += rpad("", 501);                                             // 12-512: Blanks
-  lines.push(rf);
-
-  return lines.join("\r\n") + "\r\n";
-}
-
-router.get("/efile/:id", async (req, res) => {
+router.post("/efile", async (req, res) => {
   try {
-    // Support token via query param (for window.open) or Authorization header
-    let userId = optionalUserId(req);
-    if (!userId && req.query.token) {
-      try {
-        const decoded = jwt.verify(req.query.token, process.env.JWT_SECRET);
-        userId = decoded?.payload?.user || null;
-      } catch (_) {}
+    const userId = optionalUserId(req);
+    if (!userId) return res.status(401).json({ success: false, errors: ["Sign in to prepare an e-file."] });
+
+    const body = req.body || {};
+    const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
+    if (ids.length === 0) return res.status(400).json({ success: false, errors: ["Choose at least one paid 2026 W-2."] });
+    if (ids.length > EFILE_MAX_W2S) return res.status(400).json({ success: false, errors: [`Choose ${EFILE_MAX_W2S} W-2s or fewer per file.`] });
+    if (!ids.every((id) => mongoose.Types.ObjectId.isValid(id))) {
+      return res.status(400).json({ success: false, errors: ["One of the selected W-2s was not found."] });
     }
-    if (!userId) return res.status(401).json({ error: "Not authenticated" });
 
-    const record = await W2Record.findOne({ _id: req.params.id, userId }).lean();
-    if (!record) return res.status(404).json({ error: "W-2 record not found" });
+    const records = await W2Record.find({ _id: { $in: ids }, userId }).lean();
+    if (records.length !== new Set(ids).size) {
+      return res.status(404).json({ success: false, errors: ["One of the selected W-2s was not found."] });
+    }
+    const unpaid = records.filter((r) => r.paymentStatus !== "success");
+    if (unpaid.length) {
+      return res.status(402).json({ success: false, errors: ["Only paid W-2s can be e-filed. Finish payment for each selected W-2 first."] });
+    }
+    const wrongYear = records.filter((r) => String((r.formData && r.formData.taxYear) || r.taxYear) !== String(TAX_YEAR));
+    if (wrongYear.length) {
+      return res.status(400).json({ success: false, errors: [`This e-file is for tax year ${TAX_YEAR} W-2s only.`] });
+    }
 
-    const d = record.formData || record;
-    const submitterInfo = {
-      ein: d.employerEIN || record.employerEIN,
-      name: d.employerName || record.employerName,
-      address: d.employerAddress1 || "",
-      city: d.employerCity || "",
-      state: d.employerState || "",
-      zip: d.employerZip || "",
-      phone: "",
-      email: "",
-    };
+    const box11Types = body.box11Types && typeof body.box11Types === "object" ? body.box11Types : {};
+    const w2s = records.map((r) => {
+      const formData = { ...(r.formData || {}) };
+      const override = box11Types[String(r._id)];
+      if (override === "457" || override === "non457") formData.box11Type = override;
+      const name = [formData.employeeFirstName, formData.employeeLastName].filter(Boolean).join(" ") || "W-2";
+      return { label: name, formData };
+    });
 
-    const efw2Content = buildEFW2(record, submitterInfo);
-    const safeName = (record.employeeLastName || "W2").replace(/[^a-zA-Z0-9]/g, "");
-    const filename = `W2_EFILE_${safeName}_${record.taxYear || "2025"}.txt`;
+    const result = buildEfw2File({ submitter: body.submitter, w2s, employers: body.employers || {} });
+    if (!result.ok) return res.status(400).json({ success: false, errors: result.errors });
 
-    res.setHeader("Content-Type", "text/plain");
+    const filename = `W2REPORT_TY${TAX_YEAR}_${crypto.randomBytes(3).toString("hex").toUpperCase()}.txt`;
+    res.setHeader("Content-Type", "text/plain; charset=us-ascii");
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-    return res.send(efw2Content);
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-EFW2-Summary", JSON.stringify({ employees: result.summary.employees, employers: result.summary.employers.length }));
+    return res.send(result.text);
   } catch (err) {
-    console.error("[W2 Wizard] E-file error:", err);
-    return res.status(500).json({ error: err.message });
+    console.error("[W2 Wizard] E-file error:", err && err.message);
+    return res.status(500).json({ success: false, errors: ["The e-file could not be prepared. Try again."] });
   }
 });
 
@@ -599,15 +406,31 @@ router.get("/my-w2s", async (req, res) => {
     const userId = optionalUserId(req);
     if (!userId) return res.status(401).json({ error: "Not authenticated" });
     const records = await W2Record.find({ userId, paymentStatus: "success" })
-      .select("-formData -employeeSSN")
+      .select("-employeeSSN")
       .sort({ createdAt: -1 })
       .lean();
     return res.json(
-      records.map((record) => ({
-        ...record,
-        zipFile: record.zipFile ? `api/w2-wizard/file/${record.zipFile}` : null,
-        pdfFile: record.pdfFile ? `api/w2-wizard/file/${record.pdfFile}` : null,
-      }))
+      records.map(({ formData, ...record }) => {
+        const d = formData || {};
+        const box11 = Number(String(d.box11 || "").replace(/[$,]/g, "")) || 0;
+        const ssnDigits = String(d.employeeSSN || "").replace(/\D/g, "");
+        return {
+          ...record,
+          taxYear: String(d.taxYear || record.taxYear || ""),
+          ssnLast4: ssnDigits.slice(-4),
+          // What the e-file form needs, without the full form data.
+          efile: {
+            needsBox11Type: box11 > 0 && d.box11Type !== "457" && d.box11Type !== "non457",
+            employerAddress1: d.employerAddress1 || "",
+            employerAddress2: d.employerAddress2 || "",
+            employerCity: d.employerCity || "",
+            employerState: d.employerState || "",
+            employerZip: d.employerZip || "",
+          },
+          zipFile: record.zipFile ? `api/w2-wizard/file/${record.zipFile}` : null,
+          pdfFile: record.pdfFile ? `api/w2-wizard/file/${record.pdfFile}` : null,
+        };
+      })
     );
   } catch (err) {
     console.error("[W2 Wizard] my-w2s error:", err.message);

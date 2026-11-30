@@ -371,13 +371,13 @@ const Step4ReviewPay = ({ data, formData, goToStep }) => {
               </button>
               <div style={{ marginTop: 24, textAlign: "left" }}>
                 <Status tone="warn" icon={<IconAlert />} title="Copy A is not for filing">
-                  File Copy A with the SSA through Business Services Online, or on the official red scannable form. The Copy A in this file is for your records.
+                  Send Copy A to the SSA electronically: download the e-file in My W-2s and upload it at SSA Business Services Online. The Copy A in this file is for your records.
                   <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 12 }}>
                     <a className="sx-btn" href="https://www.ssa.gov/bso/bsowelcome.htm" target="_blank" rel="noopener noreferrer">
                       <span className="sx-btn-text">Open SSA Business Services Online</span>
                     </a>
                     <a className="sx-btn is-quiet" href="/dashboard/w2s">
-                      <span className="sx-btn-text">My W-2s</span>
+                      <span className="sx-btn-text">E-file in My W-2s</span>
                     </a>
                   </div>
                 </Status>

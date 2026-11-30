@@ -44,6 +44,7 @@ function w2Doc(fields) {
 }
 const matches = (doc, query) => Object.entries(query).every(([k, v]) => {
   if (k === "$or") return v.some((q) => matches(doc, q));
+  if (v && typeof v === "object" && Array.isArray(v.$in)) return v.$in.map(String).includes(String(doc[k]));
   return String(doc[k]) === String(v);
 });
 const W2Record = {

@@ -9,7 +9,10 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
 (async () => {
   const browser = await chromium.launch();
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 1500 } })).newPage();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 1500 }, acceptDownloads: true });
+  const { token } = await (await fetch(BASE + "/__test/login")).json();
+  await ctx.addInitScript((t) => { try { localStorage.setItem("tokens", t); } catch (e) {} }, token);
+  const page = await ctx.newPage();
   const out = { problems: [] };
   page.on("pageerror", (e) => { if (!/Stripe\.js/.test(e.message)) out.problems.push(e.message); });
   page.on("response", async (r) => { if (r.url().includes("w2-wizard/preview")) console.log("PREVIEW", r.status(), (await r.text().catch(() => "")).slice(0, 300)); });
@@ -56,6 +59,30 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: path.join(SHOTS, "w2-2-done.png"), fullPage: true });
   out.bodyAfterPayment = (await page.locator(".w2-form-card").innerText()).replace(/\s+/g, " ").slice(0, 300);
   if (out.downloadUrl) { const r = await fetch(out.downloadUrl); out.download = { status: r.status, bytes: (await r.arrayBuffer()).byteLength, disposition: r.headers.get("content-disposition") }; }
+  // SSA e-file from My W-2s.
+  await page.goto(BASE + "/dashboard/w2s");
+  await page.waitForSelector(".dx-efile", { timeout: 30000 }).catch(() => out.problems.push("no e-file panel on My W-2s"));
+  const label = (t) => page.locator(".dx-efile .form-group", { hasText: t }).locator("input");
+  await label("BSO User ID").fill("ABCD1234");
+  await label("Contact name").fill("Dana Whitfield");
+  await label("Contact phone").fill("215 555 0100");
+  await label("Contact email").fill("payroll@example.com");
+  await page.screenshot({ path: path.join(SHOTS, "w2-3-efile-form.png"), fullPage: true });
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 30000 }).catch(() => null),
+    page.click('.dx-efile button:has-text("Download e-file")'),
+  ]);
+  if (!download) {
+    out.problems.push("no e-file download");
+    out.efileError = (await page.locator(".dx-efile").innerText().catch(() => "")).replace(/\s+/g, " ").slice(-400);
+  } else {
+    const file = await download.path();
+    const text = require("fs").readFileSync(file, "latin1");
+    const recs = text.split("\r\n").filter(Boolean);
+    out.efile = { name: download.suggestedFilename(), records: recs.map((l) => l.slice(0, 2)).join(" "), allLength512: recs.every((l) => l.length === 512), rwBox1: recs.find((l) => l.startsWith("RW")).slice(187, 198), tipCode: recs.find((l) => l.startsWith("RW")).slice(489, 492) };
+  }
+  await page.waitForSelector(".dx-efile .sx-status", { timeout: 5000 }).catch(() => {});
+  await page.screenshot({ path: path.join(SHOTS, "w2-4-efile-done.png"), fullPage: true });
   await browser.close();
   console.log(JSON.stringify(out, null, 1));
 })();
