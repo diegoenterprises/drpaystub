@@ -1,5 +1,8 @@
 # Colorado (CO) state income tax withholding
 
+> **VERIFIED 2026-11-30.** DR 1098 (11/17/26), the 2027 worksheet, was read directly: brackets 3.7% to $25,000; $925 + 4.2% to $100,000; $4,075 + 4.4% to $500,000; $21,675 + 7.4% to $750,000; $40,175 + 7.9% to $1,000,000; $59,925 + 8.4% above; default allowances $5,500 single or married filing separately, $11,000 married filing jointly, $8,500 head of household. All equal the 2027 pack.
+
+
 Status: DONE. 2026 rule pack is official. 2027 rule pack is official (the Department of Revenue has published the 2027 worksheet).
 
 Research date: 2026-11-29. Module files: `services/tax-engine/states/CO/formula.js`, `2026.js`, `2027.js`, `tests/states/CO.test.js`.

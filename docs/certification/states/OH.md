@@ -1,5 +1,10 @@
 # Ohio (OH) state income tax withholding: certification notes
 
+> **VERIFIED 2026-11-30.** The Department's own 2026 Percentage Method tables (effective August 1, 2026) were read: weekly $12.50 per exemption, 1.6% to $500.96, $8.02 + 2.99% to $1,923.08, $50.54 + 3.4% above, and the matching biweekly, semimonthly, monthly and daily tables. All are the pack's annual figures divided by the pay periods.
+>
+> The Optional Computer Formula page (Rev. 07/26) prints its figures in a math font that does not extract as text; the Percentage Method tables carry the same figures and were used for the check.
+
+
 Status: DONE. Researched and implemented 2026-11-29.
 
 Scope: Ohio state income tax withholding only. Ohio school district income tax and

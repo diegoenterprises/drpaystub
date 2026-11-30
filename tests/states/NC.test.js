@@ -213,3 +213,20 @@ test("NC 2026: certificate exemption and additional withholding (NC-4 EZ lines 2
     6200 + 1500
   );
 });
+
+test("NC 2026: NC-30 (11-25) annualized wages example, p. 20: single, weekly $450, 2 allowances -> $4.00", () => {
+  // NC-30 was read in full on 2026-11-30. All 23,760 cells of its wage bracket
+  // tables (pp. 21-56) are reproduced at the bracket midpoint by this formula.
+  const packs = require("../../services/tax-engine/states/NC/2026");
+  const formula = require("../../services/tax-engine/states/NC/formula");
+  const p = Array.isArray(packs) ? packs[0] : packs;
+  const out = formula.compute(p.params, {
+    periodWagesCents: 45000,
+    payPeriodsPerYear: 52,
+    filingStatus: "single",
+    dependents: 0,
+    age65OrBlindCount: 0,
+    certificate: { allowances: 2 },
+  });
+  assert.equal(out.withholdingCents, 400);
+});

@@ -145,6 +145,16 @@ const NYC_ANNUAL = [
   { over: 60000, base: 2236, rate: 0.0425 },
 ];
 
+// New York City Method II payroll-period tables, NYS-50-T-NYC (1/26) pp. 25-26
+// (Table II-A weekly, II-B biweekly, II-C semimonthly, II-D monthly, II-E daily).
+const NYC_PERIOD_TABLES = Object.freeze({
+  12: { topIncomeFrom: null, rows: [{ over: 0, base: 0, rate: 0.0205 }, { over: 667, base: 13.67, rate: 0.028 }, { over: 725, base: 15.33, rate: 0.0325 }, { over: 1250, base: 32.33, rate: 0.0395 }, { over: 2083, base: 65.25, rate: 0.0415 }, { over: 5000, base: 186.33, rate: 0.0425 }] },
+  24: { topIncomeFrom: null, rows: [{ over: 0, base: 0, rate: 0.0205 }, { over: 333, base: 6.83, rate: 0.028 }, { over: 362, base: 7.67, rate: 0.0325 }, { over: 625, base: 16.17, rate: 0.0395 }, { over: 1042, base: 32.63, rate: 0.0415 }, { over: 2500, base: 93.17, rate: 0.0425 }] },
+  26: { topIncomeFrom: null, rows: [{ over: 0, base: 0, rate: 0.0205 }, { over: 308, base: 6.31, rate: 0.028 }, { over: 334, base: 7.08, rate: 0.0325 }, { over: 577, base: 14.92, rate: 0.0395 }, { over: 962, base: 30.12, rate: 0.0415 }, { over: 2308, base: 86, rate: 0.0425 }] },
+  52: { topIncomeFrom: null, rows: [{ over: 0, base: 0, rate: 0.0205 }, { over: 154, base: 3.15, rate: 0.028 }, { over: 167, base: 3.54, rate: 0.0325 }, { over: 288, base: 7.46, rate: 0.0395 }, { over: 481, base: 15.06, rate: 0.0415 }, { over: 1154, base: 43, rate: 0.0425 }] },
+  260: { topIncomeFrom: null, rows: [{ over: 0, base: 0, rate: 0.0205 }, { over: 31, base: 0.63, rate: 0.028 }, { over: 33.5, base: 0.71, rate: 0.0325 }, { over: 57.5, base: 1.49, rate: 0.0395 }, { over: 96, base: 3.01, rate: 0.0415 }, { over: 231, base: 8.6, rate: 0.0425 }] },
+});
+
 module.exports = {
   stateCode: "NY",
   stateName: "NEW YORK",
@@ -288,15 +298,22 @@ module.exports = {
     },
 
     nyc: {
-      // The New York City payroll-period tables (NYS-50-T-NYC pp. 25-26) could
-      // not be read, so the tax is computed on annualized wages with the annual
-      // figures. That computation reproduces the Department's own Method I
-      // wage bracket tables (pp. 4-11) in every cell sampled (see tests).
+      // Tax on annualized wages with the annual figures. NYS-50-T-NYC (1/26) was
+      // read in full on 2026-11-30: the annual schedule (pp. 25-26), Tables B and
+      // C (p. 24) and the Method II payroll-period rows below all agree with
+      // these figures. The annualized computation is kept because it reproduces
+      // the Department's Method I wage bracket tables (pp. 4-11) in every cell
+      // tested; Method II's printed rows round some bounds differently and can
+      // differ from Method I by a few cents. Both are official methods.
       calculation: "annualized",
-      // Annual deduction and exemption allowances [NFC].
-      deductionAllowance: { single: { 1: 5000 }, married: { 1: 5500 } },
-      exemptionAllowance: { 1: 1000 },
+      deductionAllowance: {
+        single: { 1: 5000, 12: 416.7, 24: 208.35, 26: 192.3, 52: 96.15, 260: 19.25 },
+        married: { 1: 5500, 12: 458.3, 24: 229.15, 26: 211.5, 52: 105.75, 260: 21.15 },
+      },
+      exemptionAllowance: { 1: 1000, 12: 83.3, 24: 41.65, 26: 38.5, 52: 19.25, 260: 3.85 },
       annualSchedule: { single: NYC_ANNUAL, married: NYC_ANNUAL },
+      // Printed Method II rows, kept for reference and tests (not used by `annualized`).
+      printedPeriodTables: { single: NYC_PERIOD_TABLES, married: NYC_PERIOD_TABLES },
       topIncome: null,
       // NYS-50-T-NYC p. 3 [DTF]. Informational.
       supplementalRate: 0.0425,

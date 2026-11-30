@@ -9,24 +9,10 @@
 // both state that there are "no plans to change the withholding tax rates", even
 // though the statutory income tax brackets changed in 2025. One pack covers 2026.
 //
-// PROVISIONAL - NOT YET CERTIFIED AGAINST THE PRIMARY PAGE
-// W-166 is a long PDF and the fetch tool returned its text only through p. 23; the
-// "Alternate Method of Withholding Wisconsin Income Tax" is on p. 26 and the
-// wage-bracket tables follow it. The numbers below were therefore read (three times,
-// from two NFC URLs, with identical results) from the USDA National Finance Center's
-// reproduction of that method, bulletin TAXES 22-10 (published March 8, 2022, for the
-// tables effective January 1, 2022; still the Wisconsin entry on NFC's tax map).
-// They are internally consistent (each deduction reaches zero exactly at the printed
-// upper limit; each base amount equals the tax accumulated through the lower
-// brackets), but no Wisconsin Department of Revenue page carrying these numbers
-// could be read, and no official worked example or table cell was available to test
-// against. `unverifiedParams` lists what a person must compare with W-166 p. 26
-// before this pack is treated as certified.
-
-const VERIFICATION_NOTICE =
-  "Wisconsin: formula numbers were read from the USDA National Finance Center reproduction (TAXES 22-10) of the " +
-  "Publication W-166 alternate method; the W-166 formula page (p. 26) and its rounding rule were not machine-readable " +
-  "and still need to be confirmed. Amounts are rounded to the nearest cent.";
+// VERIFIED 2026-11-30 against the primary page: Publication W-166 (1/26),
+// "Alternate Method of Withholding Wisconsin Income Tax", p. 26 (read in full in a
+// browser), including its three worked examples on pp. 26-27, which are tests in
+// tests/states/WI.test.js. The numbers are the same ones NFC TAXES 22-10 reproduces.
 
 module.exports = {
   stateCode: "WI",
@@ -104,21 +90,7 @@ module.exports = {
     },
   ],
 
-  // What still has to be compared with Publication W-166 (1/26) p. 26 by a person.
-  unverifiedParams: {
-    "deductions.single": "maximum $6,702; reduced by 12% of annual gross earnings over $17,780; zero over $73,630 (NFC TAXES 22-10 only)",
-    "deductions.married":
-      "maximum $9,461; reduced by 20% of annual gross earnings over $25,727; zero over $73,032 (NFC TAXES 22-10 only; NFC prints the heading \"Single\" above both tables, so the married assignment is inferred from the bulletin's summary)",
-    exemptionAmount: "$400 per Form WT-4 exemption, subtracted from annual net earnings (NFC TAXES 22-10 only)",
-    rateSchedule:
-      "3.54% to $12,760; $451.70 + 4.65% to $25,520; $1,045.04 + 5.30% to $280,950; $14,582.83 + 7.65% above (NFC TAXES 22-10 only)",
-    rounding: "W-166's rounding sentence was not read; nearest cent is applied",
-    dailyPayPeriods: "W-166's payroll-period count for daily pay was not read; 260 is applied",
-  },
-
   params: {
-    verificationNotice: VERIFICATION_NOTICE,
-
     // Step 2: deduction = maximum - phaseOutRate x (annual gross earnings - phaseOutStart),
     // never above the maximum and never below zero.
     deductions: {

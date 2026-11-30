@@ -19,6 +19,8 @@
 // written out next to every assertion so a reviewer holding the guide can
 // compare it with Tables E/F and the wage-bracket tables.
 
+const GA_FORMULA = require("../../services/tax-engine/states/GA/formula");
+const GA_PACKS = require("../../services/tax-engine/states/GA/2026");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { compute, defaultCertificate } = require("../../services/tax-engine/states/GA/formula");
@@ -207,4 +209,18 @@ test("GA: zero wages, exemption (G-4 line 8), additional withholding (G-4 line 6
     7101 + 1500
   );
   assert.throws(() => withhold(late.params, 2000, 26, { maritalStatus: "E" }), TypeError);
+});
+
+test("GA 2026 (from May 11): Employer's Tax Guide (rev. September 2026) pp. 51-52 worked examples", () => {
+  // Read in full on 2026-11-30, with Tables E and F (4.99%; standard deduction
+  // $30,000 married filing jointly, $15,000 single, head of household or married
+  // filing separately; $5,000 per dependent).
+  const packs = Array.isArray(GA_PACKS) ? GA_PACKS : [GA_PACKS];
+  const current = packs.find((p) => p.effectiveFrom === "2026-05-11");
+  const run = (filingStatus, wage, periods, dependents) =>
+    GA_FORMULA.compute(current.params, { periodWagesCents: wage * 100, payPeriodsPerYear: periods, filingStatus, dependents, age65OrBlindCount: 0 }).withholdingCents;
+  // Example 1: married, spouse does not work, semimonthly $2,000, one child -> $27.03
+  assert.equal(run("marriedJoint", 2000, 24, 1), 2703);
+  // Example 2: head of household, biweekly $935, two children -> $0.00
+  assert.equal(run("headOfHousehold", 935, 26, 2), 0);
 });

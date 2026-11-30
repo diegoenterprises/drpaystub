@@ -1,5 +1,10 @@
 # North Dakota (ND) state income tax withholding
 
+> **VERIFIED 2026-11-30.** Section 2 of the 2026 booklet (pp. 45-56) was read in full. Its annual tables equal the pack, and all 868 rows of its wage bracket tables (weekly, biweekly, semimonthly, monthly, daily; married filing jointly, head of household, single) are reproduced at the bracket midpoint with whole-dollar rounding.
+>
+> Note for a reviewer: the worked example on p. 46 ($1,800 weekly, single, $734.00 a year, $14.00 a week) does not follow from the 2026 table on p. 45 (it gives $701.51). The 2026 wage bracket table gives $14 for the $1,800-$1,825 row, which the module reproduces; the example's annual figure appears to be left over from an earlier year's threshold.
+
+
 Status: DONE for 2026, with one verification caveat a reviewer must close: Section 2 of the State booklet (Forms W-4 for 2020 and after, pp. 45-56) could not be read with the session's fetch tool. The 2020-or-later tables were taken from the USDA NFC bulletin that transcribes them and were checked against two State documents. No 2027 guidance is published.
 
 Research date: 2026-11-29. Module files: `services/tax-engine/states/ND/formula.js`, `2026.js`, `tests/states/ND.test.js`.

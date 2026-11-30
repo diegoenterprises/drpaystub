@@ -1,5 +1,10 @@
 # Wisconsin (WI) state income tax withholding
 
+> **VERIFIED 2026-11-30.** Every formula number was read from Publication W-166 (1/26) p. 26 itself, and its three worked examples (pp. 26-27: $7.59, $14.34, $22.08) are reproduced to the cent and are tests.
+>
+> Publication W-166 (1/26) was read in full in a browser (63 pages). Page 26, the alternate method: single deduction $6,702 phasing out at 12% over $17,780 to zero at $73,630; married $9,461 at 20% over $25,727 to zero at $73,032; $400 per exemption; 3.54% to $12,760, $451.70 + 4.65% to $25,520, $1,045.04 + 5.30% to $280,950, $14,582.83 + 7.65% above. All equal the pack. The provisional notice and `unverifiedParams` were removed. Checklist items 5 to 7 above are answered by the examples (amounts carried to the cent, divided by the pay periods).
+
+
 Status: **BLOCKED on primary-source verification. A provisional module is in place and passes both commands, but it is not certified.**
 Written on 2026-11-29. Files: `services/tax-engine/states/WI/formula.js`, `2026.js`, `tests/states/WI.test.js`.
 

@@ -1,5 +1,10 @@
 # NY - New York State, New York City and Yonkers withholding (wages paid in 2026)
 
+> **VERIFIED 2026-11-30.** NYS-50-T-NYS (1/26) and NYS-50-T-NYC (1/26) were read in full; every rate, allowance and table row used by the module matches the Department's pages.
+>
+> State: all 50 single payroll-period rows (pp. 16-18) appear verbatim; the married annual schedule (p. 19) matches row for row, and the module's derived married period rows reproduce the printed weekly, biweekly, semimonthly, monthly and daily tables (p. 19) exactly; Tables B and C and Method III (p. 22: 10.45%, 11.10%, 11.70% from $1,077,550 single and $2,155,350 married) match. New York City: the annual schedule (pp. 25-26) and Tables B and C (p. 24) match. The city's printed Method II rows round some bounds differently from Method I; the module keeps the annualized method, which reproduces Method I's wage bracket cells, and stores the printed Method II rows in the pack for reference.
+
+
 Prepared 2026-11-29. Module: `services/tax-engine/states/NY/{formula.js,2026.js}`, tests `tests/states/NY.test.js` (35 tests).
 
 ## Status

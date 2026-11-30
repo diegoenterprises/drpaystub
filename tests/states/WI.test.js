@@ -193,9 +193,26 @@ test("WI 2026: zero wages, wages below the deduction, exempt and additional with
   assert.equal(compute(pack.params, { ...base, certificate: { stateFilingStatus: "single", exemptions: 0 } }).withholdingCents, 8888);
 });
 
-test("WI 2026: the pack is flagged provisional and every result says so", () => {
-  assert.ok(Object.keys(pack.unverifiedParams).length >= 4);
-  const out = wizard("single", 2000, 26);
-  assert.ok(out.assumptions[0].includes("TAXES 22-10"));
-  assert.ok(out.assumptions[0].includes("W-166"));
+test("WI 2026: Publication W-166 p. 26-27 worked examples, to the cent", () => {
+  // Example 1: single, weekly $350, 1 exemption -> $7.59
+  // Example 2: single, weekly $500, 3 exemptions -> $14.34
+  // Example 3: married, biweekly $1,000, 3 exemptions -> $22.08
+  const run = (filingStatus, wage, periods, exemptions) =>
+    compute(pack.params, {
+      periodWagesCents: wage * 100,
+      payPeriodsPerYear: periods,
+      filingStatus,
+      dependents: 0,
+      age65OrBlindCount: 0,
+      certificate: { exemptions },
+    }).withholdingCents;
+  assert.equal(run("single", 350, 52, 1), 759);
+  assert.equal(run("single", 500, 52, 3), 1434);
+  assert.equal(run("marriedJoint", 1000, 26, 3), 2208);
+});
+
+test("WI 2026: the pack is verified against W-166 and carries no provisional notice", () => {
+  assert.equal(pack.unverifiedParams, undefined);
+  assert.equal(pack.params.verificationNotice, undefined);
+  assert.ok(!wizard("single", 2000, 26).assumptions.join(" ").includes("TAXES 22-10"));
 });

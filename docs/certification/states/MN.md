@@ -1,5 +1,10 @@
 # Minnesota (MN) state income tax withholding
 
+> **VERIFIED 2026-11-30.** Page 34 of the 2026 booklet (Computer Formula) was read directly: $5,300 per allowance, 360 periods for daily pay, round to the nearest dollar, and both Step 5 charts equal the pack.
+>
+> Single: 5.35% over $4,700; $1,782.09 + 6.80% over $38,010; $6,958.25 + 7.85% over $114,130; $14,315.27 + 9.85% over $207,850. Married: over $14,700; $2,605.45 over $63,400; $12,450.49 over $208,180; $23,789.82 over $352,630.
+
+
 Status: **DONE for 2026, with one caveat a reviewer must read (page 34 of the booklet was verified through the booklet's own tables, not read directly). No 2027 pack: Minnesota has not published 2027 guidance yet.**
 Certified on 2026-11-29. Files: `services/tax-engine/states/MN/formula.js`, `2026.js`, `tests/states/MN.test.js`.
 

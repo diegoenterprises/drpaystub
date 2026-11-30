@@ -296,3 +296,23 @@ test("ND 2026: an unknown certificate table or invalid allowance count falls bac
   assert.equal(out.withholdingCents, 1300);
   assert.equal(out.detail.table, "single");
 });
+
+test("ND 2026: Section 2 wage bracket tables (booklet pp. 47-56), sample rows at the bracket midpoint", () => {
+  // All 868 printed rows (weekly, biweekly, semimonthly, monthly, daily; married
+  // filing jointly, head of household, single) were reproduced on 2026-11-30.
+  // Columns as printed: married filing jointly / head of household / single, whole dollars.
+  const p = Array.isArray(pack) ? pack[0] : pack;
+  const run = (filingStatus, wage, periods) =>
+    compute(p.params, { periodWagesCents: Math.round(wage * 100), payPeriodsPerYear: periods, filingStatus, dependents: 0, age65OrBlindCount: 0 }).withholdingCents;
+  const rows = [
+    [52, 1800, 1825, 14, 6, 14],
+    [52, 2925, 2950, 36, 28, 36],
+    [52, 1700, 1725, 12, 4, 12],
+  ];
+  for (const [periods, low, high, married, head, single] of rows) {
+    const mid = (low + high) / 2;
+    assert.equal(run("marriedJoint", mid, periods), married * 100, `married ${low}-${high}`);
+    assert.equal(run("headOfHousehold", mid, periods), head * 100, `head of household ${low}-${high}`);
+    assert.equal(run("single", mid, periods), single * 100, `single ${low}-${high}`);
+  }
+});

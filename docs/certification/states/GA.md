@@ -1,5 +1,8 @@
 # Georgia (GA) - state income tax withholding
 
+> **VERIFIED 2026-11-30.** The 2026 Employer's Tax Guide (revised September 2026) was read in full: Tables E and F (pp. 51-52) give 4.99%, standard deduction $30,000 married filing jointly and $15,000 single, head of household or married filing separately, $5,000 per dependent; both worked examples ($27.03 and $0.00) are reproduced and are tests.
+
+
 Certified 2026-11-29. Status: **DONE with a verification gap.** Every number in the rule packs is stated by the
 Georgia Department of Revenue in a document read on 2026-11-29. The gap: the guide's wage-bracket tables and its
 percentage-method Tables E and F could not be read, so the formula has not been compared with a printed table row

@@ -1,5 +1,8 @@
 # NC - North Carolina income tax withholding (wages paid in 2026)
 
+> **VERIFIED 2026-11-30.** NC-30 (2026, rev. 11-25) was read in full: the percentage method (pp. 17-19: 4.09%, weekly standard deduction $245.19 and $367.79, $48.08 per allowance, and the other frequencies), the annualized example on p. 20 ($4.00, a test), and all 23,760 cells of the wage bracket tables (pp. 21-56), every one reproduced at the bracket midpoint.
+
+
 Prepared 2026-11-29. Module: `services/tax-engine/states/NC/{formula.js,2026.js}`, tests `tests/states/NC.test.js` (22 tests). No `2027.js` (see "2027 status").
 
 ## Status

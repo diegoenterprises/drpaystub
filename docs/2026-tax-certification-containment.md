@@ -61,10 +61,12 @@ agency: no agency certifies pay-stub software.
    checked against the IRS early-release draft of Publication 15-T (2027). The
    final publication must be compared when the IRS issues it (prior years:
    early to mid December).
-2. Some state packs rest on secondary official sources or hand-applied
-   formulas and are marked in `docs/certification/states/`: WI and VT
-   (provisional), GA, NC, ND, NY, OH, MN, MI, DC, plus 2027 packs that carry
-   2026 figures forward until the state publishes.
+2. On 2026-11-30 the packs for WI, NY (state and New York City), ND, OH, MN,
+   GA, NC and CO 2027 were checked against the states' own publications, read
+   in full (see the note at the top of each file in `docs/certification/states/`).
+   Vermont stays provisional: tax.vermont.gov refused automated reading, so its
+   figures still come from a federal payroll bulletin. 2027 packs that carry
+   2026 figures forward until the state publishes are marked "carried-forward".
 3. Form W-4 Step 4(a) other income and Step 4(b) deductions are not collected.
 4. Every deduction typed on the form is taken after tax. Pre-tax deductions
    (for example traditional 401(k) or Section 125 premiums) are not modelled.
