@@ -747,3 +747,88 @@
 .dx-errors { margin: 6px 0 0; padding-left: 18px; li { margin: 2px 0; } }
 @media (max-width: 900px) { .dx-efile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 575px) { .dx-efile-grid { grid-template-columns: 1fr; } .dx-w2-row { grid-template-columns: auto minmax(0, 1fr) !important; } .dx-w2-row .sx-btn { grid-column: 2; justify-self: start; } }
+
+// ── Compact density ─────────────────────────────────────────────────────────
+// Smaller type, controls and spacing across the step form, W-2 wizard and
+// dashboard so the pages read clean at normal browser zoom.
+.sx-panel { border-radius: 18px; padding: 16px 18px 18px; border-top-width: 3px; border-bottom-width: 3px; }
+.sx-panel + .sx-panel { margin-top: 14px; }
+.sx-head { gap: 8px; margin-bottom: 12px; }
+.sx-head-icon { width: 28px; height: 28px; border-radius: 8px; svg { width: 16px; height: 16px; } }
+.sx-label { font-size: 10.5px; }
+.sx-head-title { font-size: 16px; }
+.sx-tag { font-size: 10px; padding: 3px 8px; gap: 5px; }
+.sx-hero-num { font-size: 32px; }
+.sx-hero-cap { font-size: 13px; }
+.sx-btn { min-height: 40px; padding: 0 18px; border-radius: 10px; font-size: 14px; }
+.sx-choices { gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.sx-choice { padding: 12px; gap: 8px; border-radius: 14px;
+  .sx-choice-title { font-size: 14px; }
+  .sx-choice-text { font-size: 12.5px; line-height: 1.4; }
+}
+.sx-toggle-label { font-size: 14px; }
+.sx-toggle-hint { font-size: 12px; }
+.sx-status { padding: 10px 12px; gap: 10px;
+  .sx-status-title { font-size: 14px; }
+  .sx-status-body, ul { font-size: 13px; }
+}
+.sx-row { padding: 8px 0; font-size: 14px; gap: 12px; }
+.sx-panel {
+  label, .label-input { font-size: 13px; }
+  .form-control { font-size: 14px; padding: 7px 12px; }
+}
+.sx-step { gap: 18px; max-width: 1040px; }
+.sx-step-aside { top: 84px; }
+.sx-caption { font-size: 12px; margin-top: 8px; }
+.sx-wizard { max-width: 1080px; }
+.sx-wizard-head { gap: 16px; max-width: 1040px; }
+.sx-wizard-title { font-size: 28px; }
+.sx-stepper { gap: 6px; }
+.sx-stepper-item button { height: 36px; gap: 6px; padding: 0 10px 0 4px; border-radius: 10px; font-size: 13px; }
+.sx-stepper-num { width: 26px; height: 26px; border-radius: 7px; font-size: 12px; }
+.sx-wizard-back { max-width: 1040px; margin-bottom: 10px; .sx-btn { min-height: 34px; font-size: 13px; } }
+.sx-nav { .sx-btn { min-width: 200px; } }
+.sx-wizard .sx-panel .form-group { margin-bottom: 12px; }
+.sx-template { font-size: 13px; }
+.sx-wizard.PayStubForm .sx-panel .form-control,
+.sx-wizard .sx-panel .form-control { min-height: 38px; font-size: 14px; border-radius: 10px !important; }
+.sx-wizard input[type="file"] { padding: 12px; font-size: 13px; }
+.sx-wizard .paydate-label { font-size: 12px; }
+.sx-wizard .sx-step > div > .sx-panel,
+.sx-wizard .sx-step > div > form > .sx-panel { margin-bottom: 14px; }
+.sx-step4 .sx-step { grid-template-columns: minmax(0, 1fr) 400px; }
+@media (max-width: 1100px) { .sx-step4 .sx-step { grid-template-columns: 1fr; } }
+@media (max-width: 575px) { .sx-wizard-title { font-size: 24px; } }
+
+// Dashboard
+.dx-head { margin-bottom: 16px; }
+.dx-title, .dashboard-content .dash-page-title { font-size: 28px; }
+.dx-grid, .dx-widgets, .dx-w2s { gap: 14px; }
+.dx-widgets { margin-top: 14px; }
+.dx-hero-big { font-size: 26px; }
+.dx-hero-body { grid-template-columns: 200px 1fr; gap: 20px; }
+.dx-stack { width: 190px; height: 180px; }
+.dx-row { padding: 8px 6px; }
+.dx-row-icon { width: 32px; height: 32px; border-radius: 9px; svg { width: 16px; height: 16px; } }
+.dx-row-text { b { font-size: 14px; } span { font-size: 12px; } }
+.dx-row-title { font-size: 14px; }
+.dx-row-sub, .dx-row-go { font-size: 12px; }
+.dx-more { font-size: 13px; }
+.dx-empty { font-size: 13.5px; }
+
+// Checkout, compact
+.sx-step4 .checkout-summary, .sx-step4 .checkout-payment { padding: 16px !important; }
+.checkout-line-item { padding: 10px 0; }
+.checkout-line-name, .checkout-line-price { font-size: 14px; }
+.checkout-line-meta { font-size: 12px; }
+.checkout-total-row { padding: 10px 0 12px; }
+.checkout-total-label { font-size: 14px; }
+.checkout-total-amount { font-size: 18px; }
+.checkout-promo-input { padding: 7px 12px; font-size: 13px; }
+.checkout-promo-btn { padding: 7px 14px; font-size: 13px; }
+.checkout-submit-btn { padding: 10px 20px; font-size: 14px; min-height: 40px; }
+.checkout-free { padding: 24px 16px;
+  .checkout-free-icon { font-size: 32px; }
+  h4 { font-size: 17px; }
+  p { font-size: 13px; }
+}

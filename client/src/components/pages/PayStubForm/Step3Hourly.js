@@ -147,7 +147,11 @@ function Step3(props) {
   const handleCheckChange = (event) => {
     setState({ ...state, [event.target.name]: event.target.checked });
   };
-  const [checkNumbers, setCheckNumbers] = useState([new Date()]);
+  const [checkNumbers, setCheckNumbers] = useState(() =>
+    Array.isArray(props.step3?.check_numbers) && props.step3.check_numbers.length ? [...props.step3.check_numbers] : [new Date()]
+  );
+  // Coming back from the preview: step 3 was already submitted, so the terms were accepted.
+  const termsAccepted = Boolean(props.step3 && props.step3.check_numbers);
 
   const [payDate, setPayDate] = useState([new Date()]);
   const [additions, setAddition] = useState([]);
@@ -156,7 +160,7 @@ function Step3(props) {
   const [deductionAmount, setdeductionAmount] = useState();
   const [HireDate, setHireDate] = useState(new Date());
   const [startDate, setStartDate] = useState(new Date());
-  const [hoursWorked, setHoursWorked] = useState([]);
+  const [hoursWorked, setHoursWorked] = useState(() => (Array.isArray(props.step3?.hours_worked) ? [...props.step3.hours_worked] : []));
 
   const handlePayDates = (dates) => {
     let startingDate = moment(startDate);
@@ -925,6 +929,7 @@ function Step3(props) {
                     className="form-control "
                     placeholder="Enter check number"
                     name="check_number"
+                    defaultValue={typeof checkNumbers[idx] === "string" ? checkNumbers[idx] : ""}
                     onChange={(e) =>
                       setCheckNumbers((prev) => {
                         prev[idx] = e.target.value;
@@ -947,6 +952,7 @@ function Step3(props) {
             type="checkbox"
             className="custom-control-input"
             id="customCheck1"
+            defaultChecked={termsAccepted}
           />
           <label className="custom-control-label" for="customCheck1">
             I Accept{" "}

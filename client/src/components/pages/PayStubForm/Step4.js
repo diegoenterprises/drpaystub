@@ -339,13 +339,13 @@ function Step4(props) {
               <div className="sx-choices">
                 <button type="button" className={`sx-choice ${format === "standard" ? "is-selected" : ""}`} onClick={() => setFormat("standard")} aria-pressed={format === "standard"}>
                   <span className="sx-choice-mark">{format === "standard" && <IconCheck />}</span>
-                  <SheetDrawing format="standard" width={96} />
+                  <SheetDrawing format="standard" width={72} />
                   <span className="sx-choice-title">Standard PDF</span>
                   <span className="sx-choice-text">For email, uploading to an application, or printing on plain paper.</span>
                 </button>
                 <button type="button" className={`sx-choice ${format === "mailer" ? "is-selected" : ""}`} onClick={() => setFormat("mailer")} aria-pressed={format === "mailer"}>
                   <span className="sx-choice-mark">{format === "mailer" && <IconCheck />}</span>
-                  <SheetDrawing format="mailer" guides={printGuides} width={96} />
+                  <SheetDrawing format="mailer" guides={printGuides} width={72} />
                   <span className="sx-choice-title">Print-ready mailer</span>
                   <span className="sx-choice-text">
                     For 8½ × 11 Z-fold pressure-seal forms. Tear strips on both sides and along the fold; the check is the bottom third.

@@ -212,6 +212,7 @@ async function run(name, scenario, browser) {
   await page.waitForSelector(".success-download-btn", { timeout: 60000 }).catch(() => {});
   out.successUrl = page.url().replace(BASE, "");
   out.successText = (await page.locator(".success-card").innerText()).replace(/\s+/g, " ");
+  await page.waitForTimeout(2500);
   await shot("5-success");
   if (await page.locator(".success-download-btn").count()) {
     await page.evaluate(() => { window.open = (u) => { window.__opened = u; return null; }; });

@@ -225,7 +225,11 @@ function Step3(props) {
     return rest.length ? `${whole}.${rest.join("").slice(0, 2)}` : whole;
   };
   const [payDate, setPayDate] = useState([new Date()]);
-  const [checkNumbers, setCheckNumbers] = useState([new Date()]);
+  const [checkNumbers, setCheckNumbers] = useState(() =>
+    Array.isArray(props.step3?.check_numbers) && props.step3.check_numbers.length ? [...props.step3.check_numbers] : [new Date()]
+  );
+  // Coming back from the preview: step 3 was already submitted, so the terms were accepted.
+  const termsAccepted = Boolean(props.step3 && props.step3.check_numbers);
   const [HireDate, setHireDate] = useState(new Date());
   const [additions, setAddition] = useState([]);
   const [deductions, setDeduction] = useState([]);
@@ -953,6 +957,7 @@ function Step3(props) {
                     className="form-control "
                     placeholder="Enter check number"
                     name="check_number"
+                    defaultValue={typeof checkNumbers[idx] === "string" ? checkNumbers[idx] : ""}
                     // value={content.checkNumbers[idx]}
                     onChange={(e) =>
                       setCheckNumbers((prev) => {
@@ -980,6 +985,7 @@ function Step3(props) {
             type="checkbox"
             className="custom-control-input"
             id="customCheck1"
+            defaultChecked={termsAccepted}
           />
           <label className="custom-control-label" for="customCheck1">
             I Accept{" "}
