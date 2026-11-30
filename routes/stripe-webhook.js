@@ -11,9 +11,28 @@ const stripe = require("stripe")(stripeKey);
 // Price ID → plan name mapping
 const PRICE_TO_PLAN = require("../services/subscription-entitlement").priceToPlan();
 
-// Find user by Stripe customer ID
-async function findUserByCustomer(customerId) {
-  return User.findOne({ stripeCustomerId: customerId });
+// Find user by Stripe customer ID, or by the user id the checkout put on the subscription.
+async function findUserByCustomer(customerId, sub) {
+  const byCustomer = customerId ? await User.findOne({ stripeCustomerId: customerId }) : null;
+  if (byCustomer) return byCustomer;
+  const userId = sub && sub.metadata && sub.metadata.userId;
+  if (!userId) return null;
+  const byId = await User.findById(userId);
+  if (byId && customerId) await User.findByIdAndUpdate(byId._id, { stripeCustomerId: customerId });
+  return byId;
+}
+
+// Webhook payloads follow the endpoint's API version, which can be newer than
+// the library's. Read the subscription through the API and accept both shapes.
+function invoiceSubscriptionId(invoice) {
+  const s = invoice && (invoice.subscription || (invoice.parent && invoice.parent.subscription_details && invoice.parent.subscription_details.subscription));
+  return typeof s === "string" ? s : s && s.id;
+}
+function subscriptionPeriod(sub) {
+  const item = sub && sub.items && sub.items.data && sub.items.data[0];
+  const start = sub.current_period_start || (item && item.current_period_start);
+  const end = sub.current_period_end || (item && item.current_period_end);
+  return { start: start ? new Date(start * 1000) : null, end: end ? new Date(end * 1000) : null };
 }
 
 router.post("/", async (req, res) => {
@@ -47,29 +66,34 @@ router.post("/", async (req, res) => {
     // ─── Subscription paid (new or renewal) ───────────────────────────────
     case "invoice.paid": {
       const invoice = event.data.object;
-      if (invoice.subscription) {
+      const subscriptionId = invoiceSubscriptionId(invoice);
+      if (subscriptionId) {
         try {
-          const sub = await stripe.subscriptions.retrieve(invoice.subscription);
-          const user = await findUserByCustomer(invoice.customer);
+          const sub = await stripe.subscriptions.retrieve(subscriptionId);
+          const user = await findUserByCustomer(invoice.customer, sub);
           if (user) {
             const priceId = sub.items.data[0]?.price?.id;
             const plan = PRICE_TO_PLAN[priceId] || "free";
+            const period = subscriptionPeriod(sub);
             await User.findByIdAndUpdate(user._id, {
               "subscription.plan": plan,
               "subscription.stripeSubscriptionId": sub.id,
               "subscription.stripePriceId": priceId,
               "subscription.status": sub.status,
-              "subscription.currentPeriodStart": new Date(sub.current_period_start * 1000),
-              "subscription.currentPeriodEnd": new Date(sub.current_period_end * 1000),
+              "subscription.currentPeriodStart": period.start,
+              "subscription.currentPeriodEnd": period.end,
               "subscription.cancelAtPeriodEnd": sub.cancel_at_period_end,
               "monthlyUsage.paystubsCreated": 0,
               "monthlyUsage.w2sCreated": 0,
-              "monthlyUsage.periodStart": new Date(sub.current_period_start * 1000),
+              "monthlyUsage.periodStart": period.start,
             });
-            console.log(`[Stripe] Subscription ${plan} activated for ${user.email}`);
+            console.log(`[Stripe] Subscription ${plan} active for user ${user._id}`);
+          } else {
+            console.log(`[Stripe] invoice.paid for ${subscriptionId}: no matching user`);
           }
         } catch (e) {
           console.error("[Stripe] invoice.paid handler error:", e.message);
+          return res.status(500).json({ received: false }); // Stripe retries
         }
       }
       break;
@@ -77,29 +101,29 @@ router.post("/", async (req, res) => {
 
     // ─── Subscription updated (upgrade/downgrade/renewal) ─────────────────
     case "customer.subscription.updated": {
-      const sub = event.data.object;
       try {
-        const user = await findUserByCustomer(sub.customer);
+        const sub = await stripe.subscriptions.retrieve(event.data.object.id);
+        const user = await findUserByCustomer(sub.customer, sub);
         if (user) {
           const priceId = sub.items.data[0]?.price?.id;
           const plan = PRICE_TO_PLAN[priceId] || "free";
+          const period = subscriptionPeriod(sub);
           const update = {
             "subscription.plan": plan,
             "subscription.stripePriceId": priceId,
             "subscription.status": sub.status,
-            "subscription.currentPeriodStart": new Date(sub.current_period_start * 1000),
-            "subscription.currentPeriodEnd": new Date(sub.current_period_end * 1000),
+            "subscription.currentPeriodStart": period.start,
+            "subscription.currentPeriodEnd": period.end,
             "subscription.cancelAtPeriodEnd": sub.cancel_at_period_end,
           };
-          // If canceled or unpaid, revert to free
-          if (sub.status === "canceled" || sub.status === "unpaid") {
-            update["subscription.plan"] = "free";
-          }
+          // Canceled, unpaid or never completed: no plan.
+          if (["canceled", "unpaid", "incomplete_expired"].includes(sub.status)) update["subscription.plan"] = "free";
           await User.findByIdAndUpdate(user._id, update);
-          console.log(`[Stripe] Subscription updated → ${plan} (${sub.status}) for ${user.email}`);
+          console.log(`[Stripe] Subscription updated: ${plan} (${sub.status}) for user ${user._id}`);
         }
       } catch (e) {
         console.error("[Stripe] subscription.updated handler error:", e.message);
+        return res.status(500).json({ received: false });
       }
       break;
     }
@@ -108,7 +132,7 @@ router.post("/", async (req, res) => {
     case "customer.subscription.deleted": {
       const sub = event.data.object;
       try {
-        const user = await findUserByCustomer(sub.customer);
+        const user = await findUserByCustomer(sub.customer, sub);
         if (user) {
           await User.findByIdAndUpdate(user._id, {
             "subscription.plan": "free",
@@ -222,3 +246,4 @@ router.post("/", async (req, res) => {
 });
 
 module.exports = router;
+module.exports._internal = { invoiceSubscriptionId, subscriptionPeriod };

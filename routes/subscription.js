@@ -101,6 +101,8 @@ router.post("/checkout", auth, async (req, res) => {
       success_url: `${FRONTEND_URL}/dashboard?subscription=success`,
       cancel_url: `${FRONTEND_URL}/pricing?subscription=canceled`,
       metadata: { userId: user._id.toString(), plan },
+      // Lets the webhook find the user even before the customer is linked.
+      subscription_data: { metadata: { userId: user._id.toString(), plan } },
     });
 
     return res.json({ url: session.url });
