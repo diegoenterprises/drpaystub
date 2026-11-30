@@ -116,6 +116,122 @@ var TEMPLATE_THEMES = {
   6: { TABLE_BG: [179,245,239], BORDER_CLR: [136,221,213], ENG_WORDS: [136,221,213], TOTAL_BG: [136,221,213] },       // Teal
 };
 
+// ─── Mailer geometry (letter sheet, Z-fold pressure-seal self-mailer) ───────
+// Positions in points (72 per inch), measured from the top and left edges.
+// Published stock specifications used:
+//  - Greatland 80349 "11\" Pressure Seal Multi-Purpose Z Fold Form", 8 1/2 x 11:
+//    horizontal perforations 1/2", 3 2/3", 4 1/16", 6 5/6", 7 1/3", 7 5/6";
+//    vertical perforations 1/2" left and right.
+//  - Greatland 80346 / 80499 (8 1/2 x 14 pressure seal): the same 1/2" side
+//    strips and a 1/2" strip "from the top".
+//  - Laser check stock with the check at the bottom (Designs n Print 3442,
+//    Taylor 9709B, Ennis/PrintXcel 3673 series): perforations every 3 2/3",
+//    so the check is the bottom third and detaches at 7 1/3".
+// A Z-fold puts the folds at 3 2/3" and 7 1/3". When the sheet is folded, the
+// 1/2" strip at the top and the strips either side of the 7 1/3" fold stack
+// on one long edge of the sealed mailer, and the side strips form its two
+// short edges: the recipient tears off both sides and that edge to open it.
+// The 4 1/16" perforation on the blank form is not drawn: its purpose is not
+// published, and a line there would run through the earnings table.
+const MAILER_GUIDES = Object.freeze({
+  pageWidth: 612,
+  pageHeight: 792,
+  sideStripLeft: 36, // 1/2"
+  sideStripRight: 576, // 8 1/2" - 1/2"
+  topStrip: 36, // 1/2"
+  foldUpper: 264, // 3 2/3"
+  stripAboveCheck: 492, // 6 5/6"
+  checkPerforation: 528, // 7 1/3": lower fold, check detaches here
+  stripBelowCheck: 564, // 7 5/6"
+});
+
+// Areas the printed content must stay inside (between the tear strips).
+const STATEMENT_AREA = Object.freeze({ x: 48, y: 44, width: 516, bottom: 486 });
+const VOUCHER_AREA = Object.freeze({ x: 48, y: 570, width: 516, bottom: 786 });
+
+function perforation(doc, x1, y1, x2, y2) {
+  doc.save();
+  doc.dash(3, { space: 2 });
+  doc.moveTo(x1, y1).lineTo(x2, y2).lineWidth(0.5).strokeColor([120, 120, 120]).stroke();
+  doc.undash();
+  doc.restore();
+}
+
+// Tear-off perforations, the fold mark and their labels, drawn on top of the
+// page at the positions above.
+function drawMailerGuides(doc) {
+  var G = MAILER_GUIDES;
+  var GRAY = [110, 110, 110];
+  perforation(doc, G.sideStripLeft, 0, G.sideStripLeft, G.pageHeight);
+  perforation(doc, G.sideStripRight, 0, G.sideStripRight, G.pageHeight);
+  [G.topStrip, G.stripAboveCheck, G.checkPerforation, G.stripBelowCheck].forEach(function(yy) {
+    perforation(doc, 0, yy, G.pageWidth, yy);
+  });
+
+  // Upper fold: short marks in both side strips (a fold, not a perforation).
+  doc.save();
+  doc.lineWidth(0.6).strokeColor(GRAY);
+  doc.moveTo(6, G.foldUpper).lineTo(30, G.foldUpper).stroke();
+  doc.moveTo(G.pageWidth - 30, G.foldUpper).lineTo(G.pageWidth - 6, G.foldUpper).stroke();
+  doc.restore();
+  doc.font("Helvetica").fontSize(5).fillColor(GRAY);
+  doc.text("FOLD", 8, G.foldUpper + 2, { lineBreak: false });
+  doc.text("FOLD", G.pageWidth - 28, G.foldUpper + 2, { lineBreak: false });
+
+  // Side-strip labels, reading up the left strip and down the right strip.
+  doc.save();
+  doc.rotate(-90, { origin: [20, 400] });
+  doc.font("Helvetica-Bold").fontSize(5.5).fillColor(GRAY);
+  doc.text("TEAR OFF SIDE STRIP ALONG PERFORATION", 20 - 80, 400 - 3, { width: 160, align: "center", lineBreak: false });
+  doc.restore();
+
+  doc.save();
+  doc.rotate(90, { origin: [G.pageWidth - 20, 150] });
+  doc.font("Helvetica").fontSize(6).fillColor([102, 102, 102]);
+  doc.text("\u00A9 2024, 2025, 2026, SAURELLIUS", G.pageWidth - 20 - 60, 150 - 3, { width: 120, align: "center", lineBreak: false });
+  doc.restore();
+
+  // "TEAR HERE" in the right strip, pointing down at the strips around the
+  // lower fold (tearing them off also separates the check).
+  var tearLabelCenter = G.stripAboveCheck - 44;
+  doc.save();
+  doc.rotate(90, { origin: [G.pageWidth - 20, tearLabelCenter] });
+  doc.font("Helvetica-Bold").fontSize(7).fillColor([0, 0, 0]);
+  doc.text("TEAR HERE", G.pageWidth - 20 - 30, tearLabelCenter - 3.5, { width: 60, align: "center", lineBreak: false });
+  doc.restore();
+  doc.moveTo(G.pageWidth - 23, G.stripAboveCheck - 12).lineTo(G.pageWidth - 17, G.stripAboveCheck - 12)
+    .lineTo(G.pageWidth - 20, G.stripAboveCheck - 6).closePath().fill([0, 0, 0]);
+
+  // Strip labels.
+  doc.font("Helvetica").fontSize(5).fillColor(GRAY);
+  doc.text("TEAR OFF", G.sideStripLeft + 6, G.topStrip / 2 - 2.5, { lineBreak: false });
+  doc.text("TEAR OFF", G.sideStripLeft + 6, (G.stripAboveCheck + G.checkPerforation) / 2 - 2.5, { lineBreak: false });
+  doc.text("TEAR OFF  \u00B7  CHECK SEPARATES AT THE FOLD", G.sideStripLeft + 6, (G.checkPerforation + G.stripBelowCheck) / 2 - 2.5, { lineBreak: false });
+}
+
+// Scale and offset that fit a block drawn in the original design coordinates
+// (sourceX..sourceX+sourceWidth, sourceTop..sourceBottom) into an area.
+function fitTransform(area, sourceX, sourceWidth, sourceTop, sourceBottom) {
+  var scale = Math.min(area.width / sourceWidth, (area.bottom - area.y) / Math.max(1, sourceBottom - sourceTop));
+  var tx = area.x + (area.width - sourceWidth * scale) / 2 - sourceX * scale;
+  var ty = area.y - sourceTop * scale;
+  return { scale: scale, tx: tx, ty: ty };
+}
+
+// Lowest point of the statement block in design coordinates, from the row counts.
+function statementBottom(params) {
+  var TH = 19, TR = 17;
+  var nEarn = (params.earnings_labels && params.earnings_labels.length > 0) ? params.earnings_labels.length : 1;
+  var nDed = (params.deduction_labels || []).length;
+  var nBen = Math.min(6, (Array.isArray(params.benefits_labels) ? params.benefits_labels : []).filter(function(label, i) {
+    var amount = Array.isArray(params.benefits_amount) ? params.benefits_amount[i] : "";
+    return String(label || "").trim() !== "" || String(amount || "").trim() !== "";
+  }).length);
+  var left = 158 + TH + nEarn * TR + TR + TH + nDed * TR + TR + 2;
+  var right = 158 + TH + nBen * TR + TH + TR * Math.max(2, 5 - nBen);
+  return Math.max(left, right, 150);
+}
+
 function drawPaystub(doc, params, template, qrBuffer) {
   var tpl = template || 1;
   var theme = TEMPLATE_THEMES[tpl] || TEMPLATE_THEMES[1];
@@ -147,6 +263,12 @@ function drawPaystub(doc, params, template, qrBuffer) {
   // ══════════════════════════════════════════════════════════════
   // SECTION 1: EARNINGS STATEMENT
   // ══════════════════════════════════════════════════════════════
+  // Drawn in the original design coordinates, fitted between the top tear
+  // strip and the strip above the check (STATEMENT_AREA).
+  var fit1 = fitTransform(STATEMENT_AREA, L, R - L, 14, statementBottom(params));
+  doc.save();
+  doc.translate(fit1.tx, fit1.ty);
+  doc.scale(fit1.scale);
 
   // Company logo uploaded on Step 1 (optional), then the company name beside it.
   var nameX = L;
@@ -362,33 +484,18 @@ function drawPaystub(doc, params, template, qrBuffer) {
     doc.text(params.company_notes, RX + 5, bty + TH + 5, { width: RW - 10, height: notesH - 8, ellipsis: true });
   }
 
-  // Copyright text (vertical, right edge)
-  doc.save();
-  doc.rotate(90, { origin: [R + 10, 210] });
-  doc.font("Helvetica").fontSize(6).fillColor(GRAY);
-  doc.text("\u00A9 2024, 2025, 2026, SAURELLIUS", R + 7, 210, { lineBreak: false });
-  doc.restore();
-
-  doc.save();
-  doc.rotate(90, { origin: [R + 10, 340] });
-  doc.font("Helvetica-Bold").fontSize(7).fillColor(BLACK);
-  doc.text("TEAR HERE", R + 7, 349, { lineBreak: false });
-  // Downward-pointing marker drawn as a shape (the built-in font has no such glyph).
-  doc.moveTo(R + 7, 340).lineTo(R + 13, 340).lineTo(R + 10, 345.5).closePath().fill(BLACK);
-  doc.restore();
+  doc.restore(); // end of the statement block
 
   // ══════════════════════════════════════════════════════════════
   // SECTION 2: CHECK VOUCHER
   // ══════════════════════════════════════════════════════════════
-
-  // Dashed tear line
-  y = Math.max(y + 16, 555);
+  // Drawn in the original design coordinates (561 to 784), fitted below the
+  // tear strip under the check perforation (VOUCHER_AREA).
+  y = 561;
+  var fit2 = fitTransform(VOUCHER_AREA, L, R - L, 561, 784);
   doc.save();
-  doc.dash(5, { space: 3 });
-  doc.moveTo(L, y).lineTo(R, y).lineWidth(0.7).strokeColor(GRAY).stroke();
-  doc.undash();
-  doc.restore();
-  y += 6;
+  doc.translate(fit2.tx, fit2.ty);
+  doc.scale(fit2.scale);
 
   // ── Holographic gradient fingerprint authentication strip (template-independent) ──
   var barH = 18;
@@ -593,6 +700,9 @@ function drawPaystub(doc, params, template, qrBuffer) {
   // Provenance: says plainly, on the page, what produced this statement.
   doc.font("Helvetica").fontSize(6).fillColor(GRAY);
   doc.text(PROVENANCE_LINE, L, Math.min(y + 19, 778), { width: barW, align: "center", lineBreak: false });
+  doc.restore(); // end of the check block
+
+  drawMailerGuides(doc);
 }
 
 // ─── Create Preview PDF ──────────────────────────────────────────────────────
@@ -720,6 +830,11 @@ function injectSecurityCSS(html) { return html; }
 function fixFontReferences(html) { return html; }
 
 module.exports = {
+  MAILER_GUIDES,
+  STATEMENT_AREA,
+  VOUCHER_AREA,
+  fitTransform,
+  statementBottom,
   createHighResImage,
   generateSecurePDF,
   DOCUMENT_METADATA,
