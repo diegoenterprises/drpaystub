@@ -12,6 +12,7 @@ const { createTaxProductGate } = require("../middlewares/taxCertificationContain
 const { validateW2 } = require("../services/w2/validation");
 const { buildFillData, renderW2 } = require("../services/w2/form");
 const { TAX_YEAR, SOCIAL_SECURITY } = require("../services/w2/rules-2026");
+const subscriptionEntitlement = require("../services/subscription-entitlement");
 
 // Reviewed routes only (see middlewares/taxCertificationContainment.js).
 // The 2026 paper Form W-2 and the 2026 EFW2 e-file (POST /efile) are open.
@@ -74,10 +75,30 @@ function couponMatches(code) {
   return crypto.timingSafeEqual(a, b);
 }
 
-async function verifyEntitlement(record, userId) {
+async function verifyEntitlement(record, userId, { consume = false } = {}) {
   if (record.paymentStatus === "success") return { ok: true, via: record.paidVia || "paid" };
   if (record.freeAccess && record.freeAccess.granted === true) return { ok: true, via: record.freeAccess.reason || "free" };
+  if (record.subscriptionUse) return { ok: true, via: "subscription" };
   if (await isAdminUser(userId)) return { ok: true, via: "admin" };
+
+  // A subscriber's own W-2 is covered by the plan (Professional: 2 a month, Unlimited),
+  // counted once when the final W-2 is first produced.
+  const owner = record.userId ? String(record.userId) : null;
+  if (userId && (!owner || owner === String(userId))) {
+    const { User } = require("../models/user");
+    if (consume) {
+      const used = await subscriptionEntitlement.consume(User, userId, "w2s", 1);
+      if (used.ok) {
+        record.subscriptionUse = { userId: String(userId), plan: used.plan, at: new Date() };
+        if (!owner) record.userId = userId;
+        await record.save();
+        return { ok: true, via: "subscription" };
+      }
+    } else {
+      const user = await User.findById(userId).select("subscription monthlyUsage").lean();
+      if (subscriptionEntitlement.coverage(user, "w2s", 1).ok) return { ok: true, via: "subscription" };
+    }
+  }
   if (record.paymentIntentId) {
     const intent = await stripe.paymentIntents.retrieve(record.paymentIntentId);
     const paid =
@@ -153,9 +174,8 @@ router.get("/payment-intent", async (req, res) => {
   try {
     const record = await findDraft(req.query.w2Id);
     if (!record) return problem(res, 404, "W-2 request not found. Please preview the W-2 first.", { secret: null });
-    if (record.paymentStatus === "success" || (record.freeAccess && record.freeAccess.granted)) {
-      return res.json({ secret: null, free: true, amount: 0 });
-    }
+    const covered = await verifyEntitlement(record, optionalUserId(req));
+    if (covered.ok) return res.json({ secret: null, free: true, via: covered.via, amount: 0 });
     if (record.paymentIntentId) {
       const existing = await stripe.paymentIntents.retrieve(record.paymentIntentId);
       const reusable = ["requires_payment_method", "requires_confirmation", "requires_action"];
@@ -181,13 +201,63 @@ router.get("/payment-intent", async (req, res) => {
 
 // ─── Promo code (checked on the server only) ────────────────────────────────
 router.post("/redeem-coupon", async (req, res) => {
-  const record = await findDraft(req.body && req.body.w2Id);
-  if (!record) return problem(res, 404, "W-2 request not found.");
-  if (!couponMatches(req.body && req.body.code)) return res.status(403).json({ free: false, message: "That code is not valid." });
-  record.freeAccess = { granted: true, reason: "coupon", at: new Date() };
-  await record.save();
-  return res.json({ free: true });
+  try {
+    const record = await findDraft(req.body && req.body.w2Id);
+    if (!record) return problem(res, 404, "W-2 request not found.");
+    if (!couponMatches(req.body && req.body.code)) return res.status(403).json({ free: false, message: "That code is not valid." });
+    record.freeAccess = { granted: true, reason: "coupon", at: new Date() };
+    await record.save();
+    return res.json({ free: true });
+  } catch (err) {
+    console.error("[W2 Wizard] Coupon error:", err.message);
+    return res.status(500).json({ free: false, message: "The code could not be checked. Please try again." });
+  }
 });
+
+// Renders the final W-2 from the stored, validated request (never from the
+// browser), writes the PDF and ZIP and marks the record paid. Used by /generate
+// and by the Stripe webhook when a payment succeeds after the browser closed.
+async function produceFinalW2(record, via, userId) {
+  const stored = record.formData || {};
+  const { errors, normalized } = validateW2(stored);
+  if (errors.length) return { ok: false, errors };
+  const bytes = await renderW2(buildFillData(stored, normalized), { preview: false });
+
+  const token = randomToken();
+  const pdfName = `w2-${TAX_YEAR}-${token}.pdf`;
+  const zipName = `w2-${TAX_YEAR}-${token}.zip`;
+  const lastName = String(stored.employeeLastName || "employee").replace(/[^a-zA-Z0-9]/g, "") || "employee";
+  writeW2File(pdfName, bytes);
+  const zip = new AdmZip();
+  zip.addFile(`W-2_${TAX_YEAR}_${lastName}.pdf`, Buffer.from(bytes));
+  writeW2File(zipName, zip.toBuffer());
+
+  record.paymentStatus = "success";
+  record.paidVia = via;
+  record.pdfFile = pdfName;
+  record.zipFile = zipName;
+  record.filename = `W-2_${TAX_YEAR}_${lastName}.pdf`;
+  if (userId && !record.userId) record.userId = userId;
+  await record.save();
+  return { ok: true, pdfName, zipName };
+}
+
+/**
+ * Stripe webhook entry: a W-2 payment succeeded. Produces the W-2 if it was not
+ * produced yet, so it appears in My W-2s even when the buyer closed the page.
+ */
+async function finalizePaidW2(intent) {
+  const id = intent && intent.metadata && intent.metadata.w2Id;
+  if (!id || !mongoose.Types.ObjectId.isValid(String(id))) return { handled: false };
+  const record = await W2Record.findById(id);
+  if (!record) return { handled: false };
+  if (record.paymentStatus === "success") return { handled: true, already: true };
+  if (record.paymentIntentId !== intent.id || Number(intent.amount_received || 0) < PRICE_CENTS) {
+    return { handled: false, reason: "intent does not match the W-2" };
+  }
+  const made = await produceFinalW2(record, "stripe", null);
+  return { handled: made.ok, errors: made.errors };
+}
 
 // ─── Generate the final W-2 (only after payment) ────────────────────────────
 router.post("/generate", async (req, res) => {
@@ -195,31 +265,21 @@ router.post("/generate", async (req, res) => {
     const record = await findDraft(req.body && req.body.w2Id);
     if (!record) return problem(res, 404, "W-2 request not found.");
     const userId = optionalUserId(req);
-    const entitlement = await verifyEntitlement(record, userId);
+    // Already produced: hand back the same files instead of making new ones.
+    if (record.paymentStatus === "success" && record.pdfFile && record.zipFile && fs.existsSync(path.join(W2_DIRECTORY, record.zipFile))) {
+      return res.json({
+        success: true,
+        zipFile: `api/w2-wizard/file/${record.zipFile}`,
+        pdfFile: `api/w2-wizard/file/${record.pdfFile}`,
+        filename: record.filename,
+      });
+    }
+    const entitlement = await verifyEntitlement(record, userId, { consume: true });
     if (!entitlement.ok) return problem(res, 402, "Payment has not been completed for this W-2.", { code: "PAYMENT_REQUIRED" });
 
-    // Always rendered from the stored, validated request, never from the browser.
-    const stored = record.formData || {};
-    const { errors, normalized } = validateW2(stored);
-    if (errors.length) return problem(res, 400, errors[0], { errors });
-    const bytes = await renderW2(buildFillData(stored, normalized), { preview: false });
-
-    const token = randomToken();
-    const pdfName = `w2-${TAX_YEAR}-${token}.pdf`;
-    const zipName = `w2-${TAX_YEAR}-${token}.zip`;
-    const lastName = String(stored.employeeLastName || "employee").replace(/[^a-zA-Z0-9]/g, "") || "employee";
-    writeW2File(pdfName, bytes);
-    const zip = new AdmZip();
-    zip.addFile(`W-2_${TAX_YEAR}_${lastName}.pdf`, Buffer.from(bytes));
-    writeW2File(zipName, zip.toBuffer());
-
-    record.paymentStatus = "success";
-    record.paidVia = entitlement.via;
-    record.pdfFile = pdfName;
-    record.zipFile = zipName;
-    record.filename = `W-2_${TAX_YEAR}_${lastName}.pdf`;
-    if (userId && !record.userId) record.userId = userId;
-    await record.save();
+    const made = await produceFinalW2(record, entitlement.via, userId);
+    if (!made.ok) return problem(res, 400, made.errors[0], { errors: made.errors });
+    const { zipName, pdfName } = made;
 
     return res.json({
       success: true,
@@ -237,6 +297,15 @@ router.post("/generate", async (req, res) => {
 const FILE_NAME = /^w2-(?:preview-[0-9a-f]{32}\.pdf|\d{4}-[0-9a-f]{32}\.(?:pdf|zip))$/;
 
 router.get("/file/:name", async (req, res) => {
+  try {
+    return await sendW2File(req, res);
+  } catch (err) {
+    console.error("[W2 Wizard] File error:", err.message);
+    return res.status(500).end();
+  }
+});
+
+async function sendW2File(req, res) {
   const name = String(req.params.name || "");
   if (!FILE_NAME.test(name)) return res.status(404).end();
   const record = await W2Record.findOne(
@@ -253,7 +322,7 @@ router.get("/file/:name", async (req, res) => {
   }
   res.type("application/pdf");
   return res.sendFile(filePath);
-});
+}
 
 // ─── EFW2 e-file (SSA Business Services Online) ─────────────────────────────
 // Builds the tax year 2026 EFW2 wage file (SSA Pub. 42-007) from the user's own
@@ -439,3 +508,4 @@ router.get("/my-w2s", async (req, res) => {
 });
 
 module.exports = router;
+module.exports.finalizePaidW2 = finalizePaidW2;

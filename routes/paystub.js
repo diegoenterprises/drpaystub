@@ -16,6 +16,8 @@ const { COMPANY_LOGO_DIRECTORY, companyLogoPath } = require("../services/company
 const StubVerification = require("../models/StubVerification");
 const { newVerificationCode, sha256Hex, maskedName } = require("../services/verification");
 const { normalizeLayout } = require("../services/pdf-generator-pdfkit");
+const subscriptionEntitlement = require("../services/subscription-entitlement");
+const { ensureStripeCustomer } = require("../services/stripe-customer");
 
 // Company logo for the stub: PNG or JPEG only, stored outside the public folder.
 const companyLogoUpload = safeImageUpload({
@@ -113,13 +115,34 @@ function couponMatches(code) {
  * already paid, granted free by an administrator or coupon, or a Stripe
  * payment that succeeded for at least the server-computed price.
  */
-async function verifyEntitlement(paystub, userId) {
+async function verifyEntitlement(paystub, userId, { consume = false } = {}) {
   const params = paystub.params || {};
-  if (params.paymentStatus === "success") return { ok: true, via: "paid" };
+  if (params.paymentStatus === "success") return { ok: true, via: params.paidVia || "paid" };
   if (params.freeAccess && params.freeAccess.granted === true) {
     return { ok: true, via: params.freeAccess.reason || "free" };
   }
+  if (params.subscriptionUse) return { ok: true, via: "subscription" };
   if (await isAdminUser(userId)) return { ok: true, via: "admin" };
+
+  // A subscriber's own order is covered by the plan, counted once when the final
+  // documents are first produced.
+  const owner = params.userId ? String(params.userId) : null;
+  if (userId && (!owner || owner === String(userId))) {
+    const periods = Math.max(1, Array.isArray(params.pay_dates) ? params.pay_dates.length : 1);
+    if (consume) {
+      const used = await subscriptionEntitlement.consume(User, userId, "paystubs", periods);
+      if (used.ok) {
+        await Paystub.findByIdAndUpdate(paystub._id, {
+          "params.subscriptionUse": { userId: String(userId), plan: used.plan, at: new Date().toISOString() },
+          ...(owner ? {} : { "params.userId": String(userId) }),
+        });
+        return { ok: true, via: "subscription" };
+      }
+    } else {
+      const user = await User.findById(userId).select("subscription monthlyUsage").lean();
+      if (subscriptionEntitlement.coverage(user, "paystubs", periods).ok) return { ok: true, via: "subscription" };
+    }
+  }
   if (params.paymentIntentId) {
     const intent = await stripe.paymentIntents.retrieve(params.paymentIntentId);
     const paidEnough =
@@ -192,7 +215,7 @@ router.post("/getZip", async (req, res, next) => {
 
     // The final documents are produced only for a paid (or explicitly free) request.
     const jwtUserId = optionalUserId(req);
-    const entitlement = await verifyEntitlement(paystub, jwtUserId);
+    const entitlement = await verifyEntitlement(paystub, jwtUserId, { consume: true });
     if (!entitlement.ok) {
       return res.status(402).json({
         success: false,
@@ -702,17 +725,6 @@ router.post("/save-stub", companyLogoUpload, async (req, res) => {
       params: parsedRequestBody
     });
 
-    // Track subscription usage (fire-and-forget)
-    if (jwtUserId) {
-      User.findById(jwtUserId).then((u) => {
-        if (u?.subscription?.status === "active" && u.subscription.plan !== "free") {
-          User.findByIdAndUpdate(jwtUserId, {
-            $inc: { "monthlyUsage.paystubsCreated": 1 },
-          }).catch(() => {});
-        }
-      }).catch(() => {});
-    }
-
     return res.json({ status: true, paystub });
   } catch (error) {
     console.error("[save-stub] Error:", error.message);
@@ -923,7 +935,7 @@ router.get("/payment-intent", async (req, res) => {
     // Already paid, granted free, or requested by an administrator.
     const entitlement = await verifyEntitlement(paystub, userId);
     if (entitlement.ok) {
-      return res.json({ secret: "free_owner_access", free: true });
+      return res.json({ secret: "free_owner_access", free: true, via: entitlement.via });
     }
 
     const amount = expectedAmountCents(paystub);
@@ -942,24 +954,12 @@ router.get("/payment-intent", async (req, res) => {
       }
     }
 
-    // Look up Stripe customer for logged-in user
+    // The buyer's Stripe customer in this Stripe account (created if missing).
     let stripeCustomerId = null;
     if (userId) {
       try {
         const dbUser = await User.findById(userId).select("stripeCustomerId email firstName lastName").lean();
-        if (dbUser?.stripeCustomerId) {
-          stripeCustomerId = dbUser.stripeCustomerId;
-        } else if (dbUser?.email) {
-          // User exists but has no Stripe customer yet — create one now
-          const newCust = await stripe.customers.create({
-            email: dbUser.email,
-            name: [dbUser.firstName, dbUser.lastName].filter(Boolean).join(" ") || undefined,
-            metadata: { userId: userId.toString() },
-          });
-          stripeCustomerId = newCust.id;
-          await User.findByIdAndUpdate(userId, { stripeCustomerId: newCust.id });
-          console.log(`[Stripe] Backfilled customer ${newCust.id} for ${dbUser.email}`);
-        }
+        stripeCustomerId = await ensureStripeCustomer(stripe, User, dbUser);
       } catch (lookupErr) {
         console.error("[Stripe] Customer lookup error:", lookupErr.message);
       }
@@ -1008,4 +1008,28 @@ router.post("/redeem-coupon", async (req, res) => {
   }
 });
 
+/**
+ * Stripe webhook entry: a pay stub payment succeeded. Marks the order paid so it
+ * shows in the dashboard even when the buyer closed the page before downloading.
+ * The final PDFs (and their verification codes) are produced on first download.
+ */
+async function markPaystubPaid(intent) {
+  const id = intent && intent.metadata && intent.metadata.paystubId;
+  if (!id || !mongoose.Types.ObjectId.isValid(String(id))) return { handled: false };
+  const paystub = await Paystub.findById(id);
+  if (!paystub) return { handled: false };
+  const params = paystub.params || {};
+  if (params.paymentStatus === "success") return { handled: true, already: true };
+  if (params.paymentIntentId !== intent.id || Number(intent.amount_received || 0) < expectedAmountCents(paystub)) {
+    return { handled: false, reason: "intent does not match the order" };
+  }
+  await Paystub.findByIdAndUpdate(paystub._id, {
+    "params.paymentStatus": "success",
+    "params.paidVia": "stripe",
+    "params.paidAt": new Date().toISOString(),
+  });
+  return { handled: true };
+}
+
 module.exports = router;
+module.exports.markPaystubPaid = markPaystubPaid;

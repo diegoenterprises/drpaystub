@@ -133,7 +133,7 @@ test("pay stubs are computed by the tax engine, never by the retired inline calc
 test("final documents require a verified payment or an explicit free grant", () => {
   const routes = fs.readFileSync(path.join(REPO_ROOT, "routes/paystub.js"), "utf8");
   const getZip = routes.slice(routes.indexOf('router.post("/getZip"'), routes.indexOf('router.get("/test-email"'));
-  const check = getZip.indexOf("verifyEntitlement(paystub, jwtUserId)");
+  const check = getZip.indexOf("verifyEntitlement(paystub, jwtUserId");
   const markPaid = getZip.indexOf('"params.paymentStatus": "success"');
   const generate = getZip.indexOf("generateSecurePDF(");
   assert.ok(check > 0, "getZip verifies entitlement");
@@ -279,13 +279,12 @@ test("application startup cannot create or reset a hardcoded administrator", () 
   assert.doesNotMatch(source, /role:\s*["']admin["'][\s\S]{0,200}isEmailVerified:\s*true/);
 });
 
-test("new subscription checkout is gated after authentication and before Stripe logic", () => {
-  const source = fs.readFileSync(
-    path.join(REPO_ROOT, "routes/subscription.js"),
-    "utf8"
-  );
-  assert.match(
-    source,
-    /"\/checkout",\s*auth,\s*blockUncertifiedCapability\("tax-product-subscription-checkout"\)/
-  );
+test("subscription checkout requires sign-in and takes the price from server settings only", () => {
+  const source = fs.readFileSync(path.join(REPO_ROOT, "routes/subscription.js"), "utf8");
+  assert.match(source, /router\.post\("\/checkout",\s*auth,/);
+  const checkout = source.slice(source.indexOf('router.post("/checkout"'), source.indexOf('router.post("/portal"'));
+  assert.match(checkout, /process\.env\.STRIPE_PRICE_STARTER/);
+  assert.doesNotMatch(checkout, /req\.body\.(price|amount|priceId)/);
+  // The plans and their limits live in one place.
+  assert.match(source, /require\("\.\.\/services\/subscription-entitlement"\)/);
 });

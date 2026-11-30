@@ -15,6 +15,27 @@ npm ci && npm test
 
 Pass: `# fail 0`.
 
+## 1b. Stripe account (Diegex Corporation)
+
+The server and site work with any Stripe account: everything comes from the settings below. In the new account:
+
+1. **Activate live payments** (Settings > Business): company details, EIN, representative, payout bank.
+2. **Subscription prices** (Product catalog > Add product), monthly, USD. The plans must match the site:
+
+   | Product | Price | Setting |
+   |---|---|---|
+   | Starter | $50.00 / month | `STRIPE_PRICE_STARTER` |
+   | Professional | $75.00 / month | `STRIPE_PRICE_PROFESSIONAL` |
+   | Unlimited | $150.00 / month | `STRIPE_PRICE_UNLIMITED` |
+
+   What each plan includes is in `services/subscription-entitlement.js` (Starter 5 orders of up to 6 pay periods, Professional 15 orders of up to 12 plus 2 W-2s, Unlimited no limit). Orders are counted when their final documents are first produced.
+3. **Webhook** (Developers > Webhooks > Add endpoint): `https://www.drpaystub.net/api/stripe/webhook`, events `payment_intent.succeeded`, `payment_intent.payment_failed`, `checkout.session.completed`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`. Copy its signing secret (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`. In production the webhook refuses every event until that secret is set.
+   The webhook finishes orders whose buyer closed the page after paying: pay stubs are marked paid, W-2s are produced and appear in My W-2s.
+4. **Customer portal** (Settings > Billing > Customer portal): turn it on so subscribers can change or cancel their plan.
+5. **Keys** (Developers > API keys): the secret key `sk_live_…` goes in the app setting `STRIPE_LIVE_KEY`. The publishable key `pk_live_…` goes in the client build as `REACT_APP_STRIPE_LIVE_KEY`. Set `STRIPE_MODE=live` on the server and `REACT_APP_STRIPE_MODE=live` in the build. Both checkouts (pay stubs and W-2s) now choose the key the same way.
+
+Customers saved from the old Stripe account keep working: a saved customer id that does not exist in the new account is replaced with a new customer on the next checkout.
+
 ## 2. App settings on Azure
 
 The server reads these at start. Set them once in the Azure portal (App Service `drpaystub-app` > Settings > Environment variables) or with the CLI:
