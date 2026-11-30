@@ -154,6 +154,16 @@ const Success = () => {
                   Password-protected PDF
                 </span>
               </div>
+              <div className="success-password">
+                <p className="success-password-title">PDF password</p>
+                <p className="success-password-formula">
+                  <b>LAST NAME</b> + <b>last 4 of SSN</b> + <b>period start MMDDYYYY</b>
+                </p>
+                <p className="success-password-example">
+                  Example: John Smith, SSN ending 1234, period starting 11/30/2026 → <code>SMITH123411302026</code>
+                </p>
+                <p className="success-password-note">Capital letters, no spaces. Each stub uses its own period start date.</p>
+              </div>
             </div>
 
             <button

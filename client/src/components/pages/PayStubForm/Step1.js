@@ -179,7 +179,7 @@ function Step1(props) {
             ref={register}
             placeholder="Select State"
             autoComplete="off"
-            defaultValue={props.company_state}
+            defaultValue={props.step1?.company_state}
             className={
               "form-control " + (errors.company_state ? "is-invalid" : "")
             }
@@ -373,7 +373,7 @@ function Step1(props) {
                 ref={register}
                 placeholder="Select State"
                 autoComplete="off"
-                defaultValue={props.bank_state}
+                defaultValue={props.step1?.bank_state}
                 className="form-control"
                 id="bank_state"
                 name="bank_state"
