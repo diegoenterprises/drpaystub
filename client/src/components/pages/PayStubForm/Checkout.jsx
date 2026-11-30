@@ -3,16 +3,7 @@ import { Elements } from "@stripe/react-stripe-js";
 import { loadStripe } from "@stripe/stripe-js";
 import { axios } from "../../../HelperFunctions/axios";
 import CheckoutForm from "./CheckoutForm";
-const {
-  REACT_APP_STRIPE_LIVE_KEY,
-  REACT_APP_STRIPE_TEST_KEY,
-  REACT_APP_STRIPE_MODE,
-} = process.env;
-const stripeKey =
-  REACT_APP_STRIPE_MODE === "dev"
-    ? REACT_APP_STRIPE_TEST_KEY
-    : REACT_APP_STRIPE_LIVE_KEY;
-
+import { stripePublishableKey as stripeKey } from "../../../HelperFunctions/stripeKey";
 const stripePromise = loadStripe(stripeKey);
 
 const isDark = () =>
@@ -31,6 +22,7 @@ export const Checkout = ({
   const [coupon, setCoupon] = useState("");
   const [couponError, setCouponError] = useState(false);
   const [isFree, setIsFree] = useState(false);
+  const [freeVia, setFreeVia] = useState("");
   const [payError, setPayError] = useState(null);
   // The amount charged is set by the server; this is only what it reports.
   const [serverAmount, setServerAmount] = useState(null);
@@ -49,6 +41,7 @@ export const Checkout = ({
       }
       if (data.free) {
         setIsFree(true);
+        setFreeVia(data.via || "");
         setPaymentStatus("completed");
       } else {
         setSecret(data.secret);
@@ -68,6 +61,7 @@ export const Checkout = ({
       });
       if (data && data.free) {
         setIsFree(true);
+        setFreeVia("coupon");
         setPaymentStatus("completed");
         return;
       }
@@ -91,8 +85,8 @@ export const Checkout = ({
         <div className="checkout-free-icon">
           <i className="fa fa-check-circle"></i>
         </div>
-        <h4>Discount applied</h4>
-        <p>Your payroll document is being prepared — no charge.</p>
+        <h4>{freeVia === "subscription" ? "Included in your plan" : freeVia === "admin" ? "Administrator access" : "Code applied"}</h4>
+        <p>{freeVia === "subscription" ? "No charge. This order counts toward your plan's monthly pay stubs." : "No charge for this order."}</p>
       </div>
     );
   }

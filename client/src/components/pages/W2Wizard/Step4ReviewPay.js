@@ -5,10 +5,11 @@ import { axios } from "../../../HelperFunctions/axios";
 import { Status } from "../../surface/Panel";
 import { IconAlert } from "../../surface/Icons";
 
-const { REACT_APP_MODE, REACT_APP_STRIPE_LIVE_KEY, REACT_APP_STRIPE_TEST_KEY } = process.env;
+import { stripePublishableKey } from "../../../HelperFunctions/stripeKey";
+const { REACT_APP_MODE } = process.env;
 
 const stripeKey =
-  REACT_APP_MODE === "live" ? REACT_APP_STRIPE_LIVE_KEY : REACT_APP_STRIPE_TEST_KEY;
+  stripePublishableKey;
 const stripePromise = loadStripe(stripeKey);
 
 const stripeAppearance = () => ({
@@ -145,7 +146,7 @@ const Step4ReviewPay = ({ data, formData, goToStep }) => {
 
   const fetchPaymentIntent = async (id) => {
     try {
-      const { data: resp } = await axios.get(`${getBaseUrl()}api/w2-wizard/payment-intent?w2Id=${encodeURIComponent(id)}`);
+      const { data: resp } = await axios.get(`${getBaseUrl()}api/w2-wizard/payment-intent?w2Id=${encodeURIComponent(id)}`, { headers: authHeaders() });
       if (resp.free) {
         setIsFree(true);
         handlePaymentSuccess(id);

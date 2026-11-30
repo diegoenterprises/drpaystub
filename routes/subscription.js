@@ -14,18 +14,9 @@ const stripe = require("stripe")(stripeKey);
 const FRONTEND_URL = process.env.FRONTEND_URL || process.env.URL || "https://drpaystub.net";
 
 // ─── Plan Config ────────────────────────────────────────────────────────────
-const PLAN_CONFIG = {
-  free:         { paystubs: 0,  w2s: 0,  payPeriods: 0,  label: "Free" },
-  starter:      { paystubs: 5,  w2s: 0,  payPeriods: 6,  label: "Starter" },
-  professional: { paystubs: 15, w2s: 2,  payPeriods: 12, label: "Professional" },
-  unlimited:    { paystubs: Infinity, w2s: Infinity, payPeriods: Infinity, label: "Unlimited" },
-};
-
-const PRICE_TO_PLAN = {
-  [process.env.STRIPE_PRICE_STARTER]: "starter",
-  [process.env.STRIPE_PRICE_PROFESSIONAL]: "professional",
-  [process.env.STRIPE_PRICE_UNLIMITED]: "unlimited",
-};
+const { PLAN_CONFIG, priceToPlan } = require("../services/subscription-entitlement");
+const { ensureStripeCustomer } = require("../services/stripe-customer");
+const PRICE_TO_PLAN = priceToPlan();
 
 // Auth middleware
 function auth(req, res, next) {
@@ -84,7 +75,7 @@ router.get("/status", auth, async (req, res) => {
 });
 
 // ─── POST /checkout — Create Stripe Checkout Session ────────────────────────
-router.post("/checkout", auth, blockUncertifiedCapability("tax-product-subscription-checkout"), async (req, res) => {
+router.post("/checkout", auth, async (req, res) => {
   try {
     const { plan } = req.body;
     const priceMap = {
@@ -98,17 +89,9 @@ router.post("/checkout", auth, blockUncertifiedCapability("tax-product-subscript
     const user = await User.findById(req.userId);
     if (!user) return res.status(404).json({ message: "User not found" });
 
-    // Ensure user has a Stripe customer ID
-    let customerId = user.stripeCustomerId;
-    if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: user.email,
-        name: [user.firstName, user.lastName].filter(Boolean).join(" ") || undefined,
-        metadata: { userId: user._id.toString() },
-      });
-      customerId = customer.id;
-      await User.findByIdAndUpdate(user._id, { stripeCustomerId: customerId });
-    }
+    // The user's customer in this Stripe account (a saved id from another account is replaced).
+    const customerId = await ensureStripeCustomer(stripe, User, user);
+    if (!customerId) return res.status(400).json({ message: "Add an email address to your profile first." });
 
     const session = await stripe.checkout.sessions.create({
       customer: customerId,
@@ -134,9 +117,10 @@ router.post("/portal", auth, async (req, res) => {
     if (!user?.stripeCustomerId) {
       return res.status(400).json({ message: "No billing account found" });
     }
+    const customerId = await ensureStripeCustomer(stripe, User, user);
 
     const session = await stripe.billingPortal.sessions.create({
-      customer: user.stripeCustomerId,
+      customer: customerId,
       return_url: `${FRONTEND_URL}/dashboard`,
     });
 

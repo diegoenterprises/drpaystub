@@ -9,11 +9,7 @@ const stripeKey = STRIPE_MODE === "dev" ? STRIPE_TEST_KEY : STRIPE_LIVE_KEY;
 const stripe = require("stripe")(stripeKey);
 
 // Price ID → plan name mapping
-const PRICE_TO_PLAN = {
-  [process.env.STRIPE_PRICE_STARTER]: "starter",
-  [process.env.STRIPE_PRICE_PROFESSIONAL]: "professional",
-  [process.env.STRIPE_PRICE_UNLIMITED]: "unlimited",
-};
+const PRICE_TO_PLAN = require("../services/subscription-entitlement").priceToPlan();
 
 // Find user by Stripe customer ID
 async function findUserByCustomer(customerId) {
@@ -24,6 +20,12 @@ router.post("/", async (req, res) => {
   const sig = req.headers["stripe-signature"];
 
   let event;
+
+  if (!STRIPE_WEBHOOK_SECRET && process.env.NODE_ENV === "production") {
+    // Without the signing secret anyone could post a fake event. Refuse.
+    console.error("[Stripe] STRIPE_WEBHOOK_SECRET is not set: webhook refused");
+    return res.status(503).send("Webhook not configured");
+  }
 
   try {
     if (STRIPE_WEBHOOK_SECRET) {
@@ -126,11 +128,39 @@ router.post("/", async (req, res) => {
     // ─── Payment events (existing) ────────────────────────────────────────
     case "payment_intent.succeeded": {
       const paymentIntent = event.data.object;
-      console.log(
-        `[Stripe] PaymentIntent ${paymentIntent.id} succeeded — $${(
-          paymentIntent.amount / 100
-        ).toFixed(2)}`
-      );
+      try {
+        // Re-read the intent from Stripe: the event body is not trusted on its own.
+        const intent = await stripe.paymentIntents.retrieve(paymentIntent.id);
+        if (intent && intent.status === "succeeded") {
+          console.log(`[Stripe] PaymentIntent ${intent.id} succeeded: $${(Number(intent.amount_received || intent.amount || 0) / 100).toFixed(2)}`);
+          const meta = intent.metadata || {};
+          if (meta.paystubId) {
+            const out = await require("./paystub").markPaystubPaid(intent);
+            console.log(`[Stripe] Pay stub ${meta.paystubId}: ${out.handled ? (out.already ? "already paid" : "marked paid") : out.reason || "not found"}`);
+          } else if (meta.w2Id) {
+            const out = await require("./w2-wizard").finalizePaidW2(intent);
+            console.log(`[Stripe] W-2 ${meta.w2Id}: ${out.handled ? (out.already ? "already produced" : "produced") : out.reason || "not produced"}`);
+          }
+        }
+      } catch (e) {
+        console.error("[Stripe] payment_intent.succeeded handler error:", e.message);
+        return res.status(500).json({ received: false }); // Stripe retries
+      }
+      break;
+    }
+
+    // Subscription bought through Checkout: link the customer right away
+    // (invoice.paid then sets the plan).
+    case "checkout.session.completed": {
+      const session = event.data.object;
+      try {
+        const userId = session.metadata && session.metadata.userId;
+        if (userId && session.customer) {
+          await User.findByIdAndUpdate(userId, { stripeCustomerId: session.customer });
+        }
+      } catch (e) {
+        console.error("[Stripe] checkout.session.completed handler error:", e.message);
+      }
       break;
     }
 
@@ -150,6 +180,31 @@ router.post("/", async (req, res) => {
           charge.amount / 100
         ).toFixed(2)}`
       );
+      break;
+    }
+
+    // A customer disputed a charge: stage the order's evidence on the dispute
+    // (not submitted) so it is ready for review in the Dashboard.
+    case "charge.dispute.created": {
+      const dispute = event.data.object;
+      try {
+        const fresh = await stripe.disputes.retrieve(dispute.id);
+        const charge = await stripe.charges.retrieve(fresh.charge);
+        const intentId = charge && charge.payment_intent;
+        const facts = intentId
+          ? (await require("./paystub").paystubDisputeFacts(intentId)) || (await require("./w2-wizard").w2DisputeFacts(intentId))
+          : null;
+        if (facts) {
+          const { disputeEvidenceFields } = require("../services/dispute-evidence");
+          await stripe.disputes.update(fresh.id, { evidence: disputeEvidenceFields(facts), submit: false });
+          console.log(`[Stripe] Dispute ${fresh.id} (${fresh.reason}): evidence staged for review`);
+        } else {
+          console.log(`[Stripe] Dispute ${fresh.id} (${fresh.reason}): no matching order found`);
+        }
+      } catch (e) {
+        console.error("[Stripe] charge.dispute.created handler error:", e.message);
+        return res.status(500).json({ received: false }); // Stripe retries
+      }
       break;
     }
 

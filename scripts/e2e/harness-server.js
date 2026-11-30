@@ -5,7 +5,7 @@
 //        cd client && BUILD_PATH=/tmp/client-build-e2e REACT_APP_MODE=developement \
 //          REACT_APP_BACKEND_URL_LOCAL=http://127.0.0.1:5055/ \
 //          REACT_APP_FRONTEND_URL_LOCAL=http://127.0.0.1:5055/ \
-//          REACT_APP_STRIPE_MODE=test REACT_APP_STRIPE_TEST_KEY=pk_test_local_only \
+//          REACT_APP_STRIPE_MODE=dev REACT_APP_STRIPE_TEST_KEY=pk_test_local_only \
 //          GENERATE_SOURCEMAP=false npm run build
 //   2. node scripts/e2e/harness-server.js          (CLIENT_BUILD=<folder> to override)
 //   3. node scripts/e2e/api-flow.mjs               (API-level checks)
@@ -97,6 +97,8 @@ app.use(express.static(path.join(REPO, "assets")));
 app.use("/api/paystub", require(path.join(REPO, "routes/paystub")));
 app.use("/api/w2-wizard", require(path.join(REPO, "routes/w2-wizard")));
 app.use("/api/verify", require(path.join(REPO, "routes/verify")));
+app.use("/api/stripe/webhook", require(path.join(REPO, "routes/stripe-webhook")));
+app.get("/__test/w2-state/:id", (req, res) => { const d = w2Store.get(req.params.id); res.json(d ? { paymentStatus: d.paymentStatus, paidVia: d.paidVia, zipFile: d.zipFile || null } : null); });
 app.post("/__test/w2-mark-paid/:id", (req, res) => { const doc = w2Store.get(req.params.id); const it = doc && intents.get(doc.paymentIntentId); if (!it) return res.status(404).json({ ok: false }); it.status = "succeeded"; it.amount_received = Number(req.query.amount || it.amount); res.json({ ok: true }); });
 // test-only hooks
 app.post("/__test/mark-paid/:id", (req, res) => { const doc = store.get(req.params.id); const it = doc && intents.get(doc.params.paymentIntentId); if (!it) return res.status(404).json({ ok: false }); it.status = "succeeded"; it.amount_received = Number(req.query.amount || it.amount); res.json({ ok: true, intent: it }); });
