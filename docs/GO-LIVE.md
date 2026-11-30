@@ -100,6 +100,5 @@ The preflight also checks that `https://drpaystub.net/V/<code>` reaches the veri
 ## Open items after launch
 
 - **Federal 2027 withholding tables.** They are the IRS early-release draft of Publication 15-T (2027). Compare them with the final publication when the IRS posts it (expected in December). A check is scheduled for Dec 14.
-- **Vermont 2026.** The rule pack is still marked provisional.
 - **W-2 e-file (EFW2).** The export stays closed. Users file Copy A through SSA Business Services Online.
 - **Verification revocation.** Admins revoke a code with `POST /api/verify/<code>/revoke` and a JSON body `{ "reason": "…" }` (signed in as admin). The verify page then shows **Revoked**.

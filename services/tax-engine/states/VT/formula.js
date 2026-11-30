@@ -2,18 +2,17 @@
 
 // Vermont income tax withholding: the percentage method of Vermont Department
 // of Taxes publication GB-1210 ("Income Tax Withholding Instructions, Tables,
-// and Charts"), in annualized form:
+// and Charts"), as the booklet's "Instructions for using tables" give it:
 //
-//   1. annual wages = wages for the payroll period x payroll periods in a year
-//   2. less: withholding allowances (Form W-4VT) x annual value of one allowance
-//   3. annual tax from the Single or Married annual percentage method table
-//   4. divide by the number of payroll periods, to the cent
+//   1. locate the table for the payroll frequency and note the value of one
+//      allowance printed under it
+//   2. wages for the period less allowances x that value
+//   3. tax from the Single or Married table for that period, to the cent
 //
-// GB-1210 prints the same table once per payroll period (the annual table
-// divided by the number of periods, thresholds in whole dollars). Dividing the
-// annual result gives the same figure as the printed per-period table up to
-// that rounding: the booklet's own example ($1,800 weekly, married, two
-// allowances, 2021 edition) is $52.79 either way.
+// When the rule pack carries `periodTables`, the printed table for the pay
+// frequency is used, so results match the booklet's own worked example to the
+// cent. Frequencies with no printed table (semiannual) use the annual table:
+// annualize, subtract annual allowances, divide the annual tax by the periods.
 //
 // Year-specific numbers live in the rule packs (2026.js, ...). While a pack
 // carries `verificationNotice`, every result repeats it in `assumptions`.
@@ -33,12 +32,14 @@ function requireCount(value, name) {
 function defaultCertificate(params, { filingStatus, dependents }) {
   const rules = params.certificateDefaults;
   const joint = filingStatus === "marriedJoint";
+  const hoh = filingStatus === "headOfHousehold";
   return {
     stateFilingStatus: joint ? "M" : "S",
     allowances:
       rules.selfAllowances +
       (joint ? rules.spouseAllowances : 0) +
-      dependents * rules.perDependentAllowances,
+      dependents * rules.perDependentAllowances +
+      (hoh ? rules.headOfHouseholdAllowances || 0 : 0),
     additionalWithholdingCents: 0,
     exempt: false,
   };
@@ -77,6 +78,9 @@ function describeDefaults(input, cert, params) {
     if (dependents > 0) {
       parts.push(`${dependents * rules.perDependentAllowances} for dependents`);
     }
+    if (filingStatus === "headOfHousehold" && rules.headOfHouseholdAllowances) {
+      parts.push(`${rules.headOfHouseholdAllowances} for head of household (W-4VT line 4)`);
+    }
     notes.push(`Form W-4VT assumed ${cert.allowances} withholding allowance(s): ${parts.join(", ")}.`);
     if (age65OrBlindCount > 0) {
       notes.push("The age 65 / blind exemptions entered were not used for Vermont withholding allowances.");
@@ -111,15 +115,39 @@ function compute(params, rawInput) {
     );
   }
 
-  // Step 1.
-  const annualWages = annualize(input.periodWagesCents, periods);
-  // Step 2.
-  const allowanceAmount = D(params.allowanceValue).times(allowances);
-  const taxable = annualWages.minus(allowanceAmount).floorZero();
-  // Step 3.
-  const annualTax = taxFromOverButNotOverTable(taxable, params.rateSchedules[status]);
-  // Step 4.
-  const formulaTax = annualTax.div(periods).round(2);
+  const printed = params.periodTables && params.periodTables[periods];
+  const daily = !printed && params.dailyTable && periods >= 260;
+  let formulaTax;
+  let detail;
+  if (printed || daily) {
+    // Printed per-period table (daily payrolls: the per-day table, one day per period).
+    const table = printed || params.dailyTable;
+    const allowanceAmount = D(table.allowanceValue).times(allowances);
+    const taxable = wages.minus(allowanceAmount).floorZero();
+    formulaTax = taxFromOverButNotOverTable(taxable, table[status]).round(2);
+    detail = {
+      method: printed
+        ? `Vermont GB-1210 percentage method, printed table for ${periods} pay periods a year`
+        : "Vermont GB-1210 percentage method, daily or miscellaneous table",
+      allowanceValuePerPeriod: D(table.allowanceValue).toFixed(2),
+      allowanceAmount: allowanceAmount.toFixed(2),
+      taxableWages: taxable.toFixed(2),
+    };
+  } else {
+    // No printed table for this frequency: annual table, divided by the periods.
+    const annualWages = annualize(input.periodWagesCents, periods);
+    const allowanceAmount = D(params.allowanceValue).times(allowances);
+    const taxable = annualWages.minus(allowanceAmount).floorZero();
+    const annualTax = taxFromOverButNotOverTable(taxable, params.rateSchedules[status]);
+    formulaTax = annualTax.div(periods).round(2);
+    detail = {
+      method: "Vermont GB-1210 percentage method, annualized",
+      annualWages: annualWages.toFixed(2),
+      allowanceAmount: allowanceAmount.toFixed(2),
+      annualTaxableWages: taxable.toFixed(2),
+      annualTax: annualTax.toFixed(2),
+    };
+  }
 
   // Additional amount requested on the certificate; never more than the wages paid.
   const total = Dec.min(formulaTax.plus(Dec.fromCents(additionalCents)), wages);
@@ -127,15 +155,11 @@ function compute(params, rawInput) {
   return result(
     total,
     {
-      method: "Vermont GB-1210 percentage method, annualized",
+      ...detail,
       stateFilingStatus: status,
       allowances: String(allowances),
       periodWages: wages.toFixed(2),
       payPeriodsPerYear: String(periods),
-      annualWages: annualWages.toFixed(2),
-      allowanceAmount: allowanceAmount.toFixed(2),
-      annualTaxableWages: taxable.toFixed(2),
-      annualTax: annualTax.toFixed(2),
       formulaWithholding: formulaTax.toFixed(2),
       additionalWithholding: Dec.fromCents(additionalCents).toFixed(2),
       withholding: total.toFixed(2),

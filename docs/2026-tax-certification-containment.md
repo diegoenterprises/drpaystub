@@ -64,8 +64,8 @@ agency: no agency certifies pay-stub software.
 2. On 2026-11-30 the packs for WI, NY (state and New York City), ND, OH, MN,
    GA, NC and CO 2027 were checked against the states' own publications, read
    in full (see the note at the top of each file in `docs/certification/states/`).
-   Vermont stays provisional: tax.vermont.gov refused automated reading, so its
-   figures still come from a federal payroll bulletin. 2027 packs that carry
+   Vermont was checked the same way later that day against GB-1210-2026 and
+   Form W-4VT, and now uses the booklet's printed per-period tables. 2027 packs that carry
    2026 figures forward until the state publishes are marked "carried-forward".
 3. Form W-4 Step 4(a) other income and Step 4(b) deductions are not collected.
 4. Every deduction typed on the form is taken after tax. Pre-tax deductions

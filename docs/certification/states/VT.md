@@ -1,5 +1,34 @@
 # Vermont (VT) — state income tax withholding, certification notes
 
+**Status: verified on 2026-11-30 against Vermont's own publications. The provisional status is removed.**
+
+Read in full in a browser on 2026-11-30:
+- GB-1210-2026, "2026 Income Tax Withholding Instructions, Tables, and Charts", effective January 1, 2026, 18 pages:
+  https://tax.vermont.gov/sites/tax/files/documents/GB-1210-2026.pdf
+- Form W-4VT, Rev. 12/18: https://tax.vermont.gov/sites/tax/files/documents/W-4VT.pdf
+
+Findings:
+1. Annual allowance $5,400.00 and both annual tables equal the earlier NFC figures exactly.
+2. The booklet prints one percentage table per payroll frequency with whole-dollar thresholds and its own
+   per-period allowance value (weekly $103.85, biweekly $207.69, semimonthly $225.00, monthly $450.00,
+   quarterly $1,350.00, annual $5,400.00, daily $20.77). Its 2026 worked example ($1,800 weekly, married,
+   2 allowances) is **$45.77**. The annualized method gave $45.76. The module now uses the printed table for
+   each frequency and matches the example to the cent. Semiannual pay (no printed table) uses the annual table.
+3. Wage bracket chart cells (Single and Married weekly) equal the printed method at the bracket midpoint,
+   rounded to the dollar. Eight cells are in `tests/states/VT.test.js`.
+4. Form W-4VT worksheet: line 1 one for the employee, line 2 one if filing jointly and the spouse does not
+   work, line 3 dependents, line 4 one for head of household. Line 4 was missing from the module and is now
+   applied. The booklet names only Single and Married tables ("Civil union partners use Married table"). It
+   does not say which table a married-filing-separately employee uses. The module keeps Single, which
+   withholds more.
+5. The Child Care Contribution (employee share up to 0.11%) is already modelled in
+   `services/tax-engine/state-payroll/rules.js` (VT-CCC).
+
+The notes below are the original 2026-11-29 write-up, kept for history.
+
+---
+
+
 Status: **BLOCKED on primary-source verification. A provisional module is in place and passes both
 commands, but it is not certified and must not be treated as verified.**
 Researched and written on 2026-11-29. Files: `services/tax-engine/states/VT/formula.js`,

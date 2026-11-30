@@ -1,17 +1,11 @@
 "use strict";
 
-// Vermont withholding tests. PROVISIONAL MODULE: Vermont is reported BLOCKED.
-//
-// The 2026 edition of Vermont publication GB-1210 could not be opened, so:
-//   * the formula mechanics are tested against the official worked example of
-//     the 2021 edition of GB-1210 (the only edition that loaded), with that
-//     edition's own annual tables and allowance value;
-//   * the 2026 spot values are hand-computed from the annual tables in USDA
-//     National Finance Center bulletin NFC-26-1780320782, the only source of
-//     the 2026 numbers. They pin the arithmetic, not Vermont's own figures.
-// Replace the 2026 spot values with the GB-1210-2026 worked example and wage
-// bracket chart cells once that booklet has been read (see
-// docs/certification/states/VT.md).
+// Vermont withholding tests against Vermont Department of Taxes publication
+// GB-1210-2026 (read in full on 2026-11-30) and Form W-4VT (Rev. 12/18).
+//   * the booklet's 2026 worked example ($1,800 weekly, married, 2 allowances = $45.77)
+//   * wage bracket chart cells (charts print whole dollars: the percentage method
+//     at the bracket midpoint, rounded to the dollar)
+//   * the 2021 edition's worked example, which still pins the annualized fallback
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -62,51 +56,97 @@ test("VT formula: official worked example of GB-1210 (2021 edition): $1,800 week
   assert.equal(out.withholdingCents, 5279);
 });
 
-test("VT 2026 (provisional): pack is flagged as unverified and every result says so", () => {
-  assert.equal(pack.stateCode, "VT");
-  assert.equal(pack.stateName, "VERMONT");
-  assert.equal(pack.taxYear, 2026);
-  assert.ok(Object.keys(pack.unverifiedParams).length >= 5);
-  assert.match(pack.params.verificationNotice, /NFC-26-1780320782/);
-  const out = withhold(pack.params, 100000, 52, "S", 1);
-  assert.ok(out.assumptions.includes(pack.params.verificationNotice));
+test("VT 2026: GB-1210-2026 worked example: $1,800 weekly, married, 2 allowances -> $45.77", () => {
+  // Booklet: 2 x $103.85 = $207.70; $1,800 - $207.70 = $1,592.30; WEEKLY Married over $226:
+  // $0.00 + 3.35% x $1,366.30 = $45.77.
+  const out = withhold(pack.params, 180000, 52, "M", 2);
+  assert.equal(out.detail.allowanceAmount, "207.70");
+  assert.equal(out.detail.taxableWages, "1592.30");
+  assert.equal(out.withholdingCents, 4577);
+  assert.match(out.detail.method, /printed table for 52/);
 });
 
-test("VT 2026 (provisional): NFC-26-1780320782 annual tables are internally consistent", () => {
-  // Each base amount equals the tax accumulated through the lower rows, to the cent.
-  for (const rows of Object.values(pack.params.rateSchedules)) {
-    for (let i = 1; i < rows.length; i += 1) {
-      const lower = rows[i - 1];
-      const accumulatedCents = Math.round(lower.base * 100 + (rows[i].over - lower.over) * lower.rate * 100);
-      assert.ok(Math.abs(accumulatedCents - Math.round(rows[i].base * 100)) <= 1, `row over ${rows[i].over}`);
+test("VT 2026: pack is official, sourced to GB-1210-2026, no provisional notice", () => {
+  assert.equal(pack.stateCode, "VT");
+  assert.equal(pack.taxYear, 2026);
+  assert.equal(pack.status, "official");
+  assert.equal(pack.unverifiedParams, undefined);
+  assert.equal(pack.params.verificationNotice, undefined);
+  assert.match(pack.sources[0].url, /GB-1210-2026\.pdf$/);
+  const out = withhold(pack.params, 100000, 52, "S", 1);
+  assert.ok(!out.assumptions.some((a) => /NFC|provisional|not from Vermont/i.test(a)));
+});
+
+test("VT 2026: printed tables chain (each base = tax through the lower rows) and allowance values", () => {
+  const expected = { 52: 103.85, 26: 207.69, 24: 225, 12: 450, 4: 1350, 1: 5400 };
+  for (const [periods, table] of Object.entries(pack.params.periodTables)) {
+    assert.equal(table.allowanceValue, expected[periods], `allowance ${periods}`);
+    for (const rows of [table.S, table.M]) {
+      for (let i = 2; i < rows.length; i += 1) {
+        const lower = rows[i - 1];
+        const accumulated = Math.round((lower.base + (rows[i].over - lower.over) * lower.rate) * 100);
+        assert.ok(Math.abs(accumulated - Math.round(rows[i].base * 100)) <= 1, `${periods} over ${rows[i].over}`);
+      }
     }
   }
-  assert.equal(pack.params.allowanceValue, 5400);
+  assert.equal(pack.params.dailyTable.allowanceValue, 20.77);
+  assert.deepEqual(pack.params.rateSchedules, { S: pack.params.periodTables[1].S, M: pack.params.periodTables[1].M });
 });
 
-test("VT 2026 (provisional): spot values hand-computed from the NFC annual tables, four pay frequencies", () => {
-  // Weekly $1,000, single, 1 allowance: 52,000 - 5,400 = 46,600; 3.35% x (46,600 - 3,925) = 1,429.6125; / 52 = $27.49
-  assert.equal(withhold(pack.params, 100000, 52, "S", 1).withholdingCents, 2749);
-  // Weekly $2,500, single, 2 allowances: 130,000 - 10,800 = 119,200; $1,700.13 + 6.60% x 64,525 = 5,958.78; / 52 = $114.59
-  assert.equal(withhold(pack.params, 250000, 52, "S", 2).withholdingCents, 11459);
-  // Biweekly $4,000, married, 2 allowances: 104,000 - 10,800 = 93,200; 3.35% x (93,200 - 11,775) = 2,727.7375; / 26 = $104.91
+test("VT 2026: wage bracket chart cells (Single and Married weekly) equal the method at the bracket midpoint", () => {
+  // [at least, but less than, table, allowances, chart amount] from GB-1210-2026 "Single Weekly" / "Married Weekly".
+  const cells = [
+    [175, 190, "S", 0, 4],
+    [1000, 1015, "S", 0, 31],
+    [1150, 1165, "S", 0, 40],
+    [1150, 1165, "S", 1, 33],
+    [1165, 1180, "S", 4, 23],
+    [1305, 1320, "M", 1, 33],
+    [1320, 1335, "M", 0, 37],
+    [1170, 1185, "M", 9, 1],
+  ];
+  for (const [low, high, status, allowances, chart] of cells) {
+    const midCents = Math.round(((low + high) / 2) * 100);
+    const cents = withhold(pack.params, midCents, 52, status, allowances).withholdingCents;
+    assert.equal(Math.round(cents / 100), chart, `${status} ${low}-${high} x${allowances}`);
+  }
+});
+
+test("VT 2026: printed tables, five pay frequencies (hand computed from the booklet)", () => {
+  // Weekly $1,000, S, 1: 1,000 - 103.85 = 896.15; 3.35% x (896.15 - 75) = 27.508 -> $27.51
+  assert.equal(withhold(pack.params, 100000, 52, "S", 1).withholdingCents, 2751);
+  // Weekly $2,500, S, 2: 2,500 - 207.70 = 2,292.30; 32.70 + 6.60% x 1,241.30 = 114.626 -> $114.63
+  assert.equal(withhold(pack.params, 250000, 52, "S", 2).withholdingCents, 11463);
+  // Biweekly $4,000, M, 2: 4,000 - 415.38 = 3,584.62; 3.35% x 3,131.62 = 104.909 -> $104.91
   assert.equal(withhold(pack.params, 400000, 26, "M", 2).withholdingCents, 10491);
-  // Monthly $12,000, single, 0 allowances: 144,000; $6,458.73 + 7.60% x 17,225 = 7,767.83; / 12 = $647.32
-  assert.equal(withhold(pack.params, 1200000, 12, "S", 0).withholdingCents, 64732);
-  // Semimonthly $15,000, married, 3 allowances: 360,000 - 16,200 = 343,800;
-  // $18,915.55 + 8.75% x 19,975 = 20,663.3625; / 24 = $860.97
-  assert.equal(withhold(pack.params, 1500000, 24, "M", 3).withholdingCents, 86097);
+  // Monthly $12,000, S, 0: 538.27 + 7.60% x 1,435 = $647.33
+  assert.equal(withhold(pack.params, 1200000, 12, "S", 0).withholdingCents, 64733);
+  // Semimonthly $15,000, M, 3: 15,000 - 675 = 14,325; 788.15 + 8.75% x 832 = $860.95
+  assert.equal(withhold(pack.params, 1500000, 24, "M", 3).withholdingCents, 86095);
+  // Quarterly $20,000, S, 1: 20,000 - 1,350 = 18,650; 425.05 + 6.60% x 4,981 = 753.796 -> $753.80
+  assert.equal(withhold(pack.params, 2000000, 4, "S", 1).withholdingCents, 75380);
 });
 
-test("VT 2026 (provisional): zero bracket, zero wages, additional withholding and exemption", () => {
-  // Weekly $150, single, 1 allowance: 7,800 - 5,400 = 2,400, not over $3,925 -> $0.
+test("VT 2026: daily table and the annualized fallback for semiannual pay", () => {
+  // Daily $200, S, 1: 200 - 20.77 = 179.23; 3.35% x (179.23 - 15.10) = 5.498 -> $5.50
+  const daily = withhold(pack.params, 20000, 260, "S", 1);
+  assert.equal(daily.withholdingCents, 550);
+  assert.match(daily.detail.method, /daily/);
+  // Semiannual $30,000, S, 1: 60,000 - 5,400 = 54,600; 3.35% x 50,675 = 1,697.6125; / 2 = $848.81
+  const semi = withhold(pack.params, 3000000, 2, "S", 1);
+  assert.equal(semi.withholdingCents, 84881);
+  assert.match(semi.detail.method, /annualized/);
+});
+
+test("VT 2026: zero bracket, zero wages, additional withholding and exemption", () => {
+  // Weekly $150, S, 1: 150 - 103.85 = 46.15, not over $75 -> $0.
   assert.equal(withhold(pack.params, 15000, 52, "S", 1).withholdingCents, 0);
   assert.equal(withhold(pack.params, 0, 26, "M", 0).withholdingCents, 0);
-  assert.equal(withhold(pack.params, 100000, 52, "S", 1, { additionalWithholdingCents: 1000 }).withholdingCents, 3749);
+  assert.equal(withhold(pack.params, 100000, 52, "S", 1, { additionalWithholdingCents: 1000 }).withholdingCents, 3751);
   assert.equal(withhold(pack.params, 100000, 52, "S", 1, { exempt: true }).withholdingCents, 0);
 });
 
-test("VT 2026 wizard defaults: single, no dependents -> Single table, 1 allowance", () => {
+test("VT 2026 W-4VT defaults: single, no dependents -> Single table, 1 allowance (line 1)", () => {
   const facts = { filingStatus: "single", dependents: 0, age65OrBlindCount: 0 };
   assert.deepEqual(defaultCertificate(pack.params, facts), {
     stateFilingStatus: "S",
@@ -115,28 +155,29 @@ test("VT 2026 wizard defaults: single, no dependents -> Single table, 1 allowanc
     exempt: false,
   });
   const out = compute(pack.params, { periodWagesCents: 100000, payPeriodsPerYear: 52, ...facts });
-  assert.equal(out.withholdingCents, 2749);
+  assert.equal(out.withholdingCents, 2751);
   assert.deepEqual(out.localComponents, []);
 });
 
-test("VT 2026 wizard defaults: married filing jointly with 2 dependents -> Married table, 4 allowances", () => {
+test("VT 2026 W-4VT defaults: married filing jointly with 2 dependents -> Married table, 4 allowances (lines 1-3)", () => {
   const facts = { filingStatus: "marriedJoint", dependents: 2, age65OrBlindCount: 0 };
   const cert = defaultCertificate(pack.params, facts);
   assert.equal(cert.stateFilingStatus, "M");
   assert.equal(cert.allowances, 4);
   const out = compute(pack.params, { periodWagesCents: 400000, payPeriodsPerYear: 26, ...facts });
-  // 104,000 - 21,600 = 82,400; 3.35% x (82,400 - 11,775) = 2,365.9375; / 26 = $91.00
-  assert.equal(out.withholdingCents, 9100);
+  // 4,000 - 4 x 207.69 = 3,169.24; 3.35% x (3,169.24 - 453) = 90.994 -> $90.99
+  assert.equal(out.withholdingCents, 9099);
 });
 
-test("VT 2026 wizard defaults: head of household with 1 dependent and married filing separately use the Single table", () => {
+test("VT 2026 W-4VT defaults: head of household gets line 4's extra allowance, married filing separately uses Single", () => {
   const hoh = { filingStatus: "headOfHousehold", dependents: 1, age65OrBlindCount: 0 };
   const cert = defaultCertificate(pack.params, hoh);
   assert.equal(cert.stateFilingStatus, "S");
-  assert.equal(cert.allowances, 2);
+  assert.equal(cert.allowances, 3);
   const out = compute(pack.params, { periodWagesCents: 500000, payPeriodsPerYear: 12, ...hoh });
-  // 60,000 - 10,800 = 49,200; 3.35% x (49,200 - 3,925) = 1,516.7125; / 12 = $126.39
-  assert.equal(out.withholdingCents, 12639);
+  // 5,000 - 3 x 450 = 3,650; 3.35% x (3,650 - 327) = 111.3205 -> $111.32
+  assert.equal(out.withholdingCents, 11132);
+  assert.ok(out.assumptions.some((a) => /head of household \(W-4VT line 4\)/.test(a)));
   const wages = { periodWagesCents: 300000, payPeriodsPerYear: 24 };
   const single = compute(pack.params, { ...wages, filingStatus: "single", dependents: 0, age65OrBlindCount: 0 });
   const separate = compute(pack.params, { ...wages, filingStatus: "marriedSeparate", dependents: 0, age65OrBlindCount: 2 });
