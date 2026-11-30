@@ -183,6 +183,31 @@ router.post("/", async (req, res) => {
       break;
     }
 
+    // A customer disputed a charge: stage the order's evidence on the dispute
+    // (not submitted) so it is ready for review in the Dashboard.
+    case "charge.dispute.created": {
+      const dispute = event.data.object;
+      try {
+        const fresh = await stripe.disputes.retrieve(dispute.id);
+        const charge = await stripe.charges.retrieve(fresh.charge);
+        const intentId = charge && charge.payment_intent;
+        const facts = intentId
+          ? (await require("./paystub").paystubDisputeFacts(intentId)) || (await require("./w2-wizard").w2DisputeFacts(intentId))
+          : null;
+        if (facts) {
+          const { disputeEvidenceFields } = require("../services/dispute-evidence");
+          await stripe.disputes.update(fresh.id, { evidence: disputeEvidenceFields(facts), submit: false });
+          console.log(`[Stripe] Dispute ${fresh.id} (${fresh.reason}): evidence staged for review`);
+        } else {
+          console.log(`[Stripe] Dispute ${fresh.id} (${fresh.reason}): no matching order found`);
+        }
+      } catch (e) {
+        console.error("[Stripe] charge.dispute.created handler error:", e.message);
+        return res.status(500).json({ received: false }); // Stripe retries
+      }
+      break;
+    }
+
     case "charge.refunded": {
       const refund = event.data.object;
       console.log(`[Stripe] Charge ${refund.id} refunded`);

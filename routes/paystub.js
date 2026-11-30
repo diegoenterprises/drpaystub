@@ -18,6 +18,7 @@ const { newVerificationCode, sha256Hex, maskedName } = require("../services/veri
 const { normalizeLayout } = require("../services/pdf-generator-pdfkit");
 const subscriptionEntitlement = require("../services/subscription-entitlement");
 const { ensureStripeCustomer } = require("../services/stripe-customer");
+const disputeEvidence = require("../services/dispute-evidence");
 
 // Company logo for the stub: PNG or JPEG only, stored outside the public folder.
 const companyLogoUpload = safeImageUpload({
@@ -229,6 +230,7 @@ router.post("/getZip", async (req, res, next) => {
       "params.paymentStatus": "success",
       "params.template": template,
       "params.paidVia": entitlement.via,
+      "params.evidence": disputeEvidence.withDownload(paystub.params && paystub.params.evidence, req, `pay stub PDFs (template ${template})`),
     };
     if (jwtUserId && !paystub.params?.userId) {
       updateFields["params.userId"] = jwtUserId;
@@ -696,6 +698,9 @@ router.post("/save-stub", companyLogoUpload, async (req, res) => {
     delete parsedRequestBody.paymentIntentId;
     delete parsedRequestBody.freeAccess;
     delete parsedRequestBody.paidVia;
+    delete parsedRequestBody.subscriptionUse;
+    // Dispute evidence: the terms were accepted on the step that sends this request.
+    parsedRequestBody.evidence = { terms: disputeEvidence.requestFacts(req) };
 
     // Only the stored file name is kept with the request (never a server path,
     // never anything the browser sent about the file).
@@ -966,11 +971,15 @@ router.get("/payment-intent", async (req, res) => {
     }
 
     console.log("[Stripe] Creating payment intent for $" + (amount / 100).toFixed(2) + (stripeCustomerId ? ` (customer: ${stripeCustomerId})` : " (guest)"));
+    const receiptEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(paystub.params.emailAddress || "")) ? paystub.params.emailAddress : undefined;
     const intentParams = {
       amount,
       currency: "usd",
       payment_method_types: ["card"],
-      statement_descriptor_suffix: "Saurellius",
+      // Chargeback protection: request 3D Secure on every card payment.
+      payment_method_options: disputeEvidence.CARD_PAYMENT_OPTIONS,
+      description: `${amount / PRICE_PER_DOCUMENT_CENTS} pay stub document(s), payroll document software`,
+      ...(receiptEmail ? { receipt_email: receiptEmail } : {}),
       metadata: {
         paystubId: String(paystub._id),
         documents: String(amount / PRICE_PER_DOCUMENT_CENTS),
@@ -980,7 +989,10 @@ router.get("/payment-intent", async (req, res) => {
       intentParams.customer = stripeCustomerId;
     }
     const paymentIntent = await stripe.paymentIntents.create(intentParams);
-    await Paystub.findByIdAndUpdate(paystub._id, { "params.paymentIntentId": paymentIntent.id });
+    await Paystub.findByIdAndUpdate(paystub._id, {
+      "params.paymentIntentId": paymentIntent.id,
+      "params.evidence": { ...(paystub.params.evidence || {}), checkout: disputeEvidence.requestFacts(req) },
+    });
     console.log("[Stripe] Payment intent created:", paymentIntent.id);
     return res.json({ secret: paymentIntent.client_secret, free: false, amount: amount / 100 });
   } catch (err) {
@@ -1033,3 +1045,18 @@ async function markPaystubPaid(intent) {
 
 module.exports = router;
 module.exports.markPaystubPaid = markPaystubPaid;
+
+/** Order and evidence for a disputed pay stub payment (used by the webhook). */
+async function paystubDisputeFacts(paymentIntentId) {
+  const paystub = await Paystub.findOne({ "params.paymentIntentId": paymentIntentId }).lean();
+  if (!paystub) return null;
+  const p = paystub.params || {};
+  return {
+    product: `${Array.isArray(p.pay_dates) ? p.pay_dates.length : 1} pay stub document(s)`,
+    evidence: p.evidence || {},
+    customerEmail: p.emailAddress || undefined,
+    customerName: p.company_name || undefined,
+    serviceDate: paystub.createdAt ? new Date(paystub.createdAt).toISOString().slice(0, 10) : undefined,
+  };
+}
+module.exports.paystubDisputeFacts = paystubDisputeFacts;

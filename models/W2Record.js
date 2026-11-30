@@ -21,6 +21,8 @@ const W2RecordSchema = new mongoose.Schema(
     freeAccess: { type: mongoose.Schema.Types.Mixed, default: null },
     // Set when a subscription plan covered this W-2 (counted once).
     subscriptionUse: { type: mongoose.Schema.Types.Mixed, default: null },
+    // Dispute evidence: terms acceptance, checkout and downloads (IP, browser, time).
+    evidence: { type: mongoose.Schema.Types.Mixed, default: null },
     // Random file names in storage/w2 (never in the public folder).
     previewFile: { type: String, index: true },
     // Full form data for EFW2 e-file generation

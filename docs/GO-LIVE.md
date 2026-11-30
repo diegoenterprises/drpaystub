@@ -29,10 +29,16 @@ The server and site work with any Stripe account: everything comes from the sett
    | Unlimited | $150.00 / month | `STRIPE_PRICE_UNLIMITED` |
 
    What each plan includes is in `services/subscription-entitlement.js` (Starter 5 orders of up to 6 pay periods, Professional 15 orders of up to 12 plus 2 W-2s, Unlimited no limit). Orders are counted when their final documents are first produced.
-3. **Webhook** (Developers > Webhooks > Add endpoint): `https://www.drpaystub.net/api/stripe/webhook`, events `payment_intent.succeeded`, `payment_intent.payment_failed`, `checkout.session.completed`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`. Copy its signing secret (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`. In production the webhook refuses every event until that secret is set.
+3. **Webhook** (Developers > Webhooks > Add endpoint): `https://www.drpaystub.net/api/stripe/webhook`, events `payment_intent.succeeded`, `payment_intent.payment_failed`, `checkout.session.completed`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`, `charge.dispute.created`. Copy its signing secret (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`. In production the webhook refuses every event until that secret is set.
    The webhook finishes orders whose buyer closed the page after paying: pay stubs are marked paid, W-2s are produced and appear in My W-2s.
 4. **Customer portal** (Settings > Billing > Customer portal): turn it on so subscribers can change or cancel their plan.
 5. **Keys** (Developers > API keys): the secret key `sk_live_…` goes in the app setting `STRIPE_LIVE_KEY`. The publishable key `pk_live_…` goes in the client build as `REACT_APP_STRIPE_LIVE_KEY`. Set `STRIPE_MODE=live` on the server and `REACT_APP_STRIPE_MODE=live` in the build. Both checkouts (pay stubs and W-2s) now choose the key the same way.
+
+6. **Chargeback protection** (built in):
+   - Every card payment requests 3D Secure. When the bank authenticates the buyer, fraud ("I didn't authorize this") chargebacks are the card issuer's liability, not yours.
+   - Each order stores evidence: IP address, browser and time of the terms acceptance and of checkout, and every download of the finished files.
+   - When a dispute opens (`charge.dispute.created`), the webhook stages that evidence on the dispute in Stripe without submitting it. Review it under Payments > Disputes and click Submit.
+   - Radar Pro is on (chosen at activation). Recommended Radar rules (Radar > Rules): block when `:risk_level: = 'highest'`; request 3D Secure always (already done in code); block when the card country differs from the IP country for amounts over $100; block after 3 failed attempts from one IP in an hour (stops card testing).
 
 Customers saved from the old Stripe account keep working: a saved customer id that does not exist in the new account is replaced with a new customer on the next checkout.
 

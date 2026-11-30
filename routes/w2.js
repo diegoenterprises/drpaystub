@@ -355,7 +355,6 @@ router.get('/payment-intent', async (req, res) => {
       amount,
       currency: "usd",
       payment_method_types: ["card"],
-      statement_descriptor_suffix: "Saurellius W2",
     };
     if (stripeCustomerId) intentParams.customer = stripeCustomerId;
 

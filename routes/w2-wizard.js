@@ -13,6 +13,7 @@ const { validateW2 } = require("../services/w2/validation");
 const { buildFillData, renderW2 } = require("../services/w2/form");
 const { TAX_YEAR, SOCIAL_SECURITY } = require("../services/w2/rules-2026");
 const subscriptionEntitlement = require("../services/subscription-entitlement");
+const disputeEvidence = require("../services/dispute-evidence");
 
 // Reviewed routes only (see middlewares/taxCertificationContainment.js).
 // The 2026 paper Form W-2 and the 2026 EFW2 e-file (POST /efile) are open.
@@ -144,7 +145,8 @@ router.post("/preview", async (req, res) => {
       if (userId) record.userId = userId;
       await record.save();
     } else {
-      record = await W2Record.create({ ...fields, userId: userId || undefined, paymentStatus: "draft" });
+      // Dispute evidence: the terms are accepted at the start of the wizard.
+      record = await W2Record.create({ ...fields, userId: userId || undefined, paymentStatus: "draft", evidence: { terms: disputeEvidence.requestFacts(req) } });
     }
 
     const bytes = await renderW2(buildFillData(data, normalized), { preview: true });
@@ -187,10 +189,13 @@ router.get("/payment-intent", async (req, res) => {
       amount: PRICE_CENTS,
       currency: "usd",
       payment_method_types: ["card"],
-      statement_descriptor_suffix: "Saurellius W2",
+      // Chargeback protection: request 3D Secure on every card payment.
+      payment_method_options: disputeEvidence.CARD_PAYMENT_OPTIONS,
+      description: "Form W-2 (2026), payroll document software",
       metadata: { w2Id: String(record._id), product: "w2-2026" },
     });
     record.paymentIntentId = intent.id;
+    record.evidence = { ...(record.evidence || {}), checkout: disputeEvidence.requestFacts(req) };
     await record.save();
     return res.json({ secret: intent.client_secret, free: false, amount: PRICE_CENTS / 100 });
   } catch (err) {
@@ -277,6 +282,7 @@ router.post("/generate", async (req, res) => {
     const entitlement = await verifyEntitlement(record, userId, { consume: true });
     if (!entitlement.ok) return problem(res, 402, "Payment has not been completed for this W-2.", { code: "PAYMENT_REQUIRED" });
 
+    record.evidence = disputeEvidence.withDownload(record.evidence, req, "Form W-2 produced");
     const made = await produceFinalW2(record, entitlement.via, userId);
     if (!made.ok) return problem(res, 400, made.errors[0], { errors: made.errors });
     const { zipName, pdfName } = made;
@@ -313,6 +319,10 @@ async function sendW2File(req, res) {
   ).lean();
   if (!record) return res.status(404).end();
   if (!name.startsWith("w2-preview-") && record.paymentStatus !== "success") return res.status(404).end();
+  if (!name.startsWith("w2-preview-")) {
+    // Dispute evidence: every download of the paid W-2.
+    W2Record.updateOne({ _id: record._id }, { $set: { evidence: disputeEvidence.withDownload(record.evidence, req, name.endsWith(".zip") ? "W-2 ZIP" : "W-2 PDF") } }).catch(() => {});
+  }
   const filePath = path.join(W2_DIRECTORY, name);
   if (!fs.existsSync(filePath)) return res.status(404).end();
   res.set("Cache-Control", "no-store");
@@ -509,3 +519,16 @@ router.get("/my-w2s", async (req, res) => {
 
 module.exports = router;
 module.exports.finalizePaidW2 = finalizePaidW2;
+
+/** Order and evidence for a disputed W-2 payment (used by the webhook). */
+async function w2DisputeFacts(paymentIntentId) {
+  const record = await W2Record.findOne({ paymentIntentId }).lean();
+  if (!record) return null;
+  return {
+    product: "Form W-2 (2026) document",
+    evidence: record.evidence || {},
+    customerName: record.employerName || undefined,
+    serviceDate: record.createdAt ? new Date(record.createdAt).toISOString().slice(0, 10) : undefined,
+  };
+}
+module.exports.w2DisputeFacts = w2DisputeFacts;
