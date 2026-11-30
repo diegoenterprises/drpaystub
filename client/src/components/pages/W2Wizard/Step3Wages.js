@@ -1,5 +1,5 @@
 import React from "react";
-import { US_STATES, BOX12_CODES } from "./states";
+import { US_STATES, BOX12_CODES, TIPPED_OCCUPATION_CODES } from "./states";
 
 const MoneyInput = ({ label, boxLabel, name, value, onChange, placeholder }) => (
   <div className="form-group">
@@ -100,9 +100,7 @@ const Step3Wages = ({ data, onField, onCheckbox, goToStep }) => {
         </div>
 
         <div className="row mb-3">
-          <div className="col-md-6">
-            <MoneyInput label="Verification code" boxLabel="Box 9" name="box9" value={data.box9} onChange={handleChange} placeholder="Optional" />
-          </div>
+          {/* Box 9 is left blank on the 2026 Form W-2. */}
           <div className="col-md-6">
             <MoneyInput label="Dependent care benefits" boxLabel="Box 10" name="box10" value={data.box10} onChange={handleChange} />
           </div>
@@ -164,29 +162,42 @@ const Step3Wages = ({ data, onField, onCheckbox, goToStep }) => {
           </label>
         </div>
 
-        {/* ── Box 14 Other ── */}
+        {/* ── Box 14a Other ── */}
         <h3 className="w2-section-title">
-          <i className="fa fa-pencil"></i> Box 14 — Other
+          <i className="fa fa-pencil"></i> Box 14a — Other
         </h3>
         <div className="row mb-3">
-          <div className="col-md-4">
-            <div className="form-group">
-              <label>Line 1</label>
-              <input type="text" className="form-control" name="box14Line1" value={data.box14Line1} onChange={handleChange} placeholder="Optional" />
+          {[1, 2, 3].map((n) => (
+            <div className="col-md-4" key={n}>
+              <div className="form-group">
+                <label>Entry {n}</label>
+                <input type="text" className="form-control" name={`box14Line${n}`} value={data[`box14Line${n}`] || ""} onChange={handleChange} placeholder="Optional, e.g. SDI 36.40" />
+              </div>
             </div>
-          </div>
-          <div className="col-md-4">
-            <div className="form-group">
-              <label>Line 2</label>
-              <input type="text" className="form-control" name="box14Line2" value={data.box14Line2} onChange={handleChange} placeholder="Optional" />
+          ))}
+        </div>
+
+        {/* ── Box 14b Treasury Tipped Occupation Codes ── */}
+        <h3 className="w2-section-title">
+          <i className="fa fa-cutlery"></i> Box 14b — Treasury Tipped Occupation Code(s)
+        </h3>
+        <p className="text-muted" style={{ fontSize: 13 }}>
+          Required when box 12 reports cash tips with code TP. Enter up to two codes; use 000 if any tips came from an occupation not on the IRS list.
+        </p>
+        <div className="row mb-3">
+          {[1, 2].map((n) => (
+            <div className="col-md-6" key={n}>
+              <div className="form-group">
+                <label>Code {n}</label>
+                <select className="form-control" name={`box14bCode${n}`} value={data[`box14bCode${n}`] || ""} onChange={handleChange}>
+                  <option value="">None</option>
+                  {TIPPED_OCCUPATION_CODES.map(([code, label]) => (
+                    <option key={code} value={code}>{code} — {label}</option>
+                  ))}
+                </select>
+              </div>
             </div>
-          </div>
-          <div className="col-md-4">
-            <div className="form-group">
-              <label>Line 3</label>
-              <input type="text" className="form-control" name="box14Line3" value={data.box14Line3} onChange={handleChange} placeholder="Optional" />
-            </div>
-          </div>
+          ))}
         </div>
 
         {/* ── State & Local (Boxes 15-20) ── */}

@@ -1,20 +1,20 @@
 const express = require("express");
 const router = express.Router();
-const { PDFDocument, rgb, degrees, StandardFonts } = require("pdf-lib");
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
 const AdmZip = require("adm-zip");
 
 const W2Record = require("../models/W2Record");
-const TEMPLATE_PATH = path.join(__dirname, "..", "templates", "fw2.pdf");
-const {
-  createTaxProductGate,
-} = require("../middlewares/taxCertificationContainment");
+const { createTaxProductGate } = require("../middlewares/taxCertificationContainment");
+const { validateW2 } = require("../services/w2/validation");
+const { buildFillData, renderW2 } = require("../services/w2/form");
+const { TAX_YEAR, SOCIAL_SECURITY } = require("../services/w2/rules-2026");
 
-// W-2 preview, generation, prefill, payment, and EFW2 export remain blocked
-// until the 2026 IRS/SSA conformance suite passes. Authenticated history
-// inventory is the only read-only route retained.
+// Reviewed routes only (see middlewares/taxCertificationContainment.js).
+// The 2026 paper Form W-2 is open; the EFW2 e-file export stays closed.
 router.use(createTaxProductGate("w2Wizard"));
 
 // ─── Stripe Setup ────────────────────────────────────────────────────────────
@@ -33,490 +33,226 @@ function optionalUserId(req) {
   }
 }
 
-// ─── Payment Intent ($20) ────────────────────────────────────────────────────
-router.get("/payment-intent", async (req, res) => {
+// ─── Storage ─────────────────────────────────────────────────────────────────
+// A W-2 carries a full Social Security number, so its files are kept outside
+// the public folder and released only through /file/:token to the request
+// that paid for them.
+const W2_DIRECTORY = path.resolve(process.env.W2_FILE_DIR || path.join(__dirname, "..", "storage", "w2"));
+const PREVIEW_LIFETIME_MS = 10 * 60 * 1000;
+const PRICE_CENTS = 2000; // $20.00 per W-2, set here and never by the browser
+
+function randomToken() {
+  return crypto.randomBytes(16).toString("hex");
+}
+
+function writeW2File(name, bytes) {
+  fs.mkdirSync(W2_DIRECTORY, { recursive: true });
+  fs.writeFileSync(path.join(W2_DIRECTORY, name), bytes, { mode: 0o600 });
+}
+
+async function findDraft(w2Id) {
+  if (!w2Id || !mongoose.Types.ObjectId.isValid(String(w2Id))) return null;
+  return W2Record.findById(w2Id);
+}
+
+async function isAdminUser(userId) {
+  if (!userId) return false;
   try {
-    const amount = 2000; // $20
-
-    let stripeCustomerId = null;
-    const userId = optionalUserId(req);
-    if (userId) {
-      try {
-        const { User } = require("../models/user");
-        const dbUser = await User.findById(userId)
-          .select("stripeCustomerId email firstName lastName")
-          .lean();
-        if (dbUser?.stripeCustomerId) {
-          stripeCustomerId = dbUser.stripeCustomerId;
-        } else if (dbUser?.email) {
-          const newCust = await stripe.customers.create({
-            email: dbUser.email,
-            name: [dbUser.firstName, dbUser.lastName]
-              .filter(Boolean)
-              .join(" ") || undefined,
-            metadata: { userId: userId.toString() },
-          });
-          stripeCustomerId = newCust.id;
-          await User.findByIdAndUpdate(userId, {
-            stripeCustomerId: newCust.id,
-          });
-        }
-      } catch (e) {
-        console.error("[W2 Wizard] Customer lookup error:", e.message);
-      }
-    }
-
-    const intentParams = {
-      amount,
-      currency: "usd",
-      payment_method_types: ["card"],
-      statement_descriptor_suffix: "Saurellius W2",
-    };
-    if (stripeCustomerId) intentParams.customer = stripeCustomerId;
-
-    const paymentIntent = await stripe.paymentIntents.create(intentParams);
-    return res.json({ secret: paymentIntent.client_secret });
-  } catch (err) {
-    console.error("[W2 Wizard] Payment intent error:", err.message);
-    return res.status(500).json({ error: err.message });
+    const { User } = require("../models/user");
+    const user = await User.findById(userId).select("role").lean();
+    return Boolean(user && user.role === "admin");
+  } catch (_) {
+    return false;
   }
-});
-
-// ─── Field mapping for each copy ─────────────────────────────────────────────
-// CopyA uses f1_XX, all other copies use f2_XX
-const COPIES = [
-  { prefix: "CopyA", fPrefix: "f1", cPrefix: "c1" },
-  { prefix: "Copy1", fPrefix: "f2", cPrefix: "c2" },
-  { prefix: "CopyB", fPrefix: "f2", cPrefix: "c2" },
-  { prefix: "CopyC", fPrefix: "f2", cPrefix: "c2" },
-  { prefix: "Copy2", fPrefix: "f2", cPrefix: "c2" },
-  { prefix: "CopyD", fPrefix: "f2", cPrefix: "c2" },
-];
-
-function buildFieldName(copyPrefix, fieldSuffix) {
-  return `topmostSubform[0].${copyPrefix}[0].${fieldSuffix}`;
 }
 
-function fillCopy(form, copy, data) {
-  const f = copy.fPrefix;
-  const c = copy.cPrefix;
-  const cp = copy.prefix;
-
-  const setText = (suffix, value) => {
-    if (!value && value !== 0) return;
-    try {
-      const field = form.getTextField(buildFieldName(cp, suffix));
-      field.setText(String(value));
-    } catch (e) {
-      // Field may not exist on some copies
-    }
-  };
-
-  const setCheck = (suffix, value) => {
-    if (!value) return;
-    try {
-      const field = form.getCheckBox(buildFieldName(cp, suffix));
-      field.check();
-    } catch (e) {}
-  };
-
-  // Box a - Employee SSN
-  setText(`BoxA_ReadOrder[0].${f}_01[0]`, data.employeeSSN);
-  // Box b - Employer EIN
-  setText(`Col_Left[0].${f}_02[0]`, data.employerEIN);
-  // Box c - Employer name, address, ZIP (all in one field)
-  setText(`Col_Left[0].${f}_03[0]`, data.employerNameAndAddress);
-  // Box d - Control number
-  setText(`Col_Left[0].${f}_04[0]`, data.controlNumber);
-  // Box e - Employee first name
-  setText(`Col_Left[0].FirstName_ReadOrder[0].${f}_05[0]`, data.employeeFirstName);
-  // Box e - Employee last name
-  setText(`Col_Left[0].LastName_ReadOrder[0].${f}_06[0]`, data.employeeLastName);
-  // Box e - Employee suffix (Jr., Sr., III, etc.)
-  setText(`Col_Left[0].${f}_07[0]`, data.employeeSuffix);
-  // Box f - Employee full address (street + city, state, ZIP)
-  setText(`Col_Left[0].${f}_08[0]`, data.employeeFullAddress);
-
-  // Right column - wage/tax boxes
-  // Box 1 - Wages, tips, other compensation
-  setText(`Col_Right[0].Box1_ReadOrder[0].${f}_09[0]`, data.box1);
-  // Box 2 - Federal income tax withheld
-  setText(`Col_Right[0].${f}_10[0]`, data.box2);
-  // Box 3 - Social security wages
-  setText(`Col_Right[0].Box3_ReadOrder[0].${f}_11[0]`, data.box3);
-  // Box 4 - Social security tax withheld
-  setText(`Col_Right[0].${f}_12[0]`, data.box4);
-  // Box 5 - Medicare wages and tips
-  setText(`Col_Right[0].Box5_ReadOrder[0].${f}_13[0]`, data.box5);
-  // Box 6 - Medicare tax withheld
-  setText(`Col_Right[0].${f}_14[0]`, data.box6);
-  // Box 7 - Social security tips
-  setText(`Col_Right[0].Box7_ReadOrder[0].${f}_15[0]`, data.box7);
-  // Box 8 - Allocated tips
-  setText(`Col_Right[0].${f}_16[0]`, data.box8);
-  // Box 9 - (blank)
-  setText(`Col_Right[0].${f}_17[0]`, data.box9);
-  // Box 10 - Dependent care benefits
-  setText(`Col_Right[0].Box10_ReadOrder[0].${f}_18[0]`, data.box10);
-  // Box 11 - Nonqualified plans
-  setText(`Col_Right[0].${f}_19[0]`, data.box11);
-
-  // Box 12a-12d (code + amount pairs)
-  // 12a
-  const line12Key = cp === "CopyA" ? "Line12_ReadOrder" : "Box12_ReadOrder";
-  setText(`Col_Right[0].${line12Key}[0].${f}_20[0]`, data.box12aCode);
-  setText(`Col_Right[0].${line12Key}[0].${f}_21[0]`, data.box12aAmount);
-  // 12b
-  setText(`Col_Right[0].${line12Key}[0].${f}_22[0]`, data.box12bCode);
-  setText(`Col_Right[0].${line12Key}[0].${f}_23[0]`, data.box12bAmount);
-  // 12c
-  setText(`Col_Right[0].${line12Key}[0].${f}_24[0]`, data.box12cCode);
-  setText(`Col_Right[0].${line12Key}[0].${f}_25[0]`, data.box12cAmount);
-  // 12d
-  setText(`Col_Right[0].${line12Key}[0].${f}_26[0]`, data.box12dCode);
-  setText(`Col_Right[0].${line12Key}[0].${f}_27[0]`, data.box12dAmount);
-
-  // Box 13 - Checkboxes
-  if (data.statutoryEmployee)
-    setCheck(`Col_Right[0].Statutory_ReadOrder[0].${c}_2[0]`, true);
-  if (data.retirementPlan)
-    setCheck(`Col_Right[0].Retirement_ReadOrder[0].${c}_3[0]`, true);
-  if (data.thirdPartySickPay)
-    setCheck(`Col_Right[0].${c}_4[0]`, true);
-
-  // Box 14 - Other
-  setText(`Col_Right[0].${f}_28[0]`, data.box14Line1);
-  setText(`Col_Right[0].${f}_29[0]`, data.box14Line2);
-  setText(`Col_Right[0].${f}_30[0]`, data.box14Line3);
-
-  // Box 15 - State & Employer's state ID (two lines)
-  setText(`Boxes15_ReadOrder[0].Box15_ReadOrder[0].${f}_31[0]`, data.state1);
-  setText(`Boxes15_ReadOrder[0].${f}_32[0]`, data.employerStateId1);
-  setText(`Boxes15_ReadOrder[0].${f}_33[0]`, data.state2);
-  setText(`Boxes15_ReadOrder[0].${f}_34[0]`, data.employerStateId2);
-
-  // Box 16 - State wages (two lines)
-  setText(`Box16_ReadOrder[0].${f}_35[0]`, data.stateWages1);
-  setText(`Box16_ReadOrder[0].${f}_36[0]`, data.stateWages2);
-
-  // Box 17 - State income tax (two lines)
-  setText(`Box17_ReadOrder[0].${f}_37[0]`, data.stateTax1);
-  setText(`Box17_ReadOrder[0].${f}_38[0]`, data.stateTax2);
-
-  // Box 18 - Local wages (two lines)
-  setText(`Box18_ReadOrder[0].${f}_39[0]`, data.localWages1);
-  setText(`Box18_ReadOrder[0].${f}_40[0]`, data.localWages2);
-
-  // Box 19 - Local income tax (two lines)
-  setText(`Box19_ReadOrder[0].${f}_41[0]`, data.localTax1);
-  setText(`Box19_ReadOrder[0].${f}_42[0]`, data.localTax2);
-
-  // Box 20 - Locality name (two lines)
-  setText(`${f}_43[0]`, data.localityName1);
-  setText(`${f}_44[0]`, data.localityName2);
+function couponMatches(code) {
+  const expected = process.env.W2_COUPON_CODE || process.env.PAYSTUB_COUPON_CODE || "";
+  if (!expected || typeof code !== "string") return false;
+  const a = crypto.createHash("sha256").update(code.trim()).digest();
+  const b = crypto.createHash("sha256").update(expected.trim()).digest();
+  return crypto.timingSafeEqual(a, b);
 }
 
-// ─── Generate W-2 PREVIEW (watermarked, Copy B only) ─────────────────────
+async function verifyEntitlement(record, userId) {
+  if (record.paymentStatus === "success") return { ok: true, via: record.paidVia || "paid" };
+  if (record.freeAccess && record.freeAccess.granted === true) return { ok: true, via: record.freeAccess.reason || "free" };
+  if (await isAdminUser(userId)) return { ok: true, via: "admin" };
+  if (record.paymentIntentId) {
+    const intent = await stripe.paymentIntents.retrieve(record.paymentIntentId);
+    const paid =
+      intent &&
+      intent.status === "succeeded" &&
+      Number(intent.amount_received || 0) >= PRICE_CENTS &&
+      intent.metadata &&
+      intent.metadata.w2Id === String(record._id);
+    if (paid) return { ok: true, via: "stripe" };
+  }
+  return { ok: false };
+}
+
+function problem(res, status, message, extra) {
+  return res.status(status).json({ success: false, message, ...(extra || {}) });
+}
+
+// ─── Preview: validate, store the draft, render a watermarked copy ──────────
 router.post("/preview", async (req, res) => {
   try {
-    const data = req.body;
+    const data = req.body && typeof req.body === "object" ? req.body : {};
+    const { errors, warnings, normalized } = validateW2(data);
+    if (errors.length) return problem(res, 400, errors[0], { errors, warnings });
 
-    const employerAddr = [
-      data.employerAddress1,
-      data.employerAddress2,
-      [data.employerCity, data.employerState, data.employerZip]
-        .filter(Boolean)
-        .join(", "),
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    const empCityStateZip = [data.employeeCity, data.employeeState, data.employeeZip]
-      .filter(Boolean)
-      .join(", ");
-
-    // Box c: employer name + full address combined
-    const employerNameAndAddress = [
-      data.employerName,
-      data.employerAddress1,
-      data.employerAddress2,
-      [data.employerCity, data.employerState, data.employerZip].filter(Boolean).join(", "),
-    ].filter(Boolean).join("\n");
-
-    // Employee full address: street + city/state/zip combined into one field
-    const employeeFullAddress = [
-      data.employeeAddress1,
-      data.employeeAddress2,
-      [data.employeeCity, data.employeeState, data.employeeZip].filter(Boolean).join(", "),
-    ].filter(Boolean).join("\n");
-
-    const fillData = {
-      employeeSSN: data.employeeSSN || "",
-      employerEIN: data.employerEIN || "",
-      employerNameAndAddress: employerNameAndAddress,
-      controlNumber: data.controlNumber || "",
-      employeeFirstName: data.employeeFirstName || "",
-      employeeLastName: data.employeeLastName || "",
-      employeeSuffix: data.employeeSuffix || "",
-      employeeFullAddress: employeeFullAddress,
-      box1: data.box1 || "", box2: data.box2 || "",
-      box3: data.box3 || "", box4: data.box4 || "",
-      box5: data.box5 || "", box6: data.box6 || "",
-      box7: data.box7 || "", box8: data.box8 || "",
-      box9: data.box9 || "", box10: data.box10 || "",
-      box11: data.box11 || "",
-      box12aCode: data.box12aCode || "", box12aAmount: data.box12aAmount || "",
-      box12bCode: data.box12bCode || "", box12bAmount: data.box12bAmount || "",
-      box12cCode: data.box12cCode || "", box12cAmount: data.box12cAmount || "",
-      box12dCode: data.box12dCode || "", box12dAmount: data.box12dAmount || "",
-      statutoryEmployee: data.statutoryEmployee || false,
-      retirementPlan: data.retirementPlan || false,
-      thirdPartySickPay: data.thirdPartySickPay || false,
-      box14Line1: data.box14Line1 || "", box14Line2: data.box14Line2 || "",
-      box14Line3: data.box14Line3 || "",
-      state1: data.state1 || "", employerStateId1: data.employerStateId1 || "",
-      state2: data.state2 || "", employerStateId2: data.employerStateId2 || "",
-      stateWages1: data.stateWages1 || "", stateWages2: data.stateWages2 || "",
-      stateTax1: data.stateTax1 || "", stateTax2: data.stateTax2 || "",
-      localWages1: data.localWages1 || "", localWages2: data.localWages2 || "",
-      localTax1: data.localTax1 || "", localTax2: data.localTax2 || "",
-      localityName1: data.localityName1 || "", localityName2: data.localityName2 || "",
-    };
-
-    // Load PDF template
-    const templateBytes = fs.readFileSync(TEMPLATE_PATH);
-    const pdfDoc = await PDFDocument.load(templateBytes, { ignoreEncryption: true });
-    const form = pdfDoc.getForm();
-
-    // Fill ALL 6 copies for preview
-    for (const copy of COPIES) {
-      fillCopy(form, copy, fillData);
-    }
-
-    // Flatten
-    form.flatten();
-
-    // Add PREVIEW watermarks centered over the W-2 form on every page
-    const helveticaBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-    const pages = pdfDoc.getPages();
-    for (const page of pages) {
-      const { width, height } = page.getSize();
-      // W-2 form sits in the upper ~60% of each page
-      const formCenterX = width / 2;
-      const formCenterY = height * 0.55;
-
-      // Large diagonal "PREVIEW" watermark — centered on form
-      page.drawText("PREVIEW", {
-        x: formCenterX - 140,
-        y: formCenterY + 60,
-        size: 80,
-        font: helveticaBold,
-        color: rgb(0.45, 0.45, 0.45),
-        opacity: 0.22,
-        rotate: degrees(-40),
-      });
-
-      // Second diagonal watermark — offset lower-left on form
-      page.drawText("PREVIEW", {
-        x: formCenterX - 200,
-        y: formCenterY - 60,
-        size: 80,
-        font: helveticaBold,
-        color: rgb(0.45, 0.45, 0.45),
-        opacity: 0.18,
-        rotate: degrees(-40),
-      });
-
-      // Third watermark — upper right area of form
-      page.drawText("PREVIEW", {
-        x: formCenterX + 20,
-        y: formCenterY + 140,
-        size: 60,
-        font: helveticaBold,
-        color: rgb(0.45, 0.45, 0.45),
-        opacity: 0.14,
-        rotate: degrees(-40),
-      });
-
-      // Top banner
-      page.drawText("PREVIEW — NOT FOR FILING", {
-        x: formCenterX - 100,
-        y: height - 25,
-        size: 14,
-        font: helveticaBold,
-        color: rgb(0.7, 0.15, 0.15),
-        opacity: 0.7,
-      });
-    }
-
-    const pdfBytes = await pdfDoc.save();
-
-    // Save to public/ with preview prefix
-    const timestamp = Date.now();
-    const safeName = (data.employeeLastName || "w2").replace(/[^a-zA-Z0-9]/g, "");
-    const filename = `W2_PREVIEW_${safeName}_${timestamp}.pdf`;
-    const outputDir = path.join(__dirname, "..", "public");
-    if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
-    fs.writeFileSync(path.join(outputDir, filename), pdfBytes);
-
-    // Auto-clean preview after 10 minutes
-    setTimeout(() => {
-      try { fs.unlinkSync(path.join(outputDir, filename)); } catch (_) {}
-    }, 10 * 60 * 1000);
-
-    return res.json({ success: true, previewFile: filename });
-  } catch (err) {
-    console.error("[W2 Wizard] Preview error:", err);
-    return res.status(500).json({ error: err.message, success: false });
-  }
-});
-
-// ─── Generate W-2 PDF ────────────────────────────────────────────────────
-router.post("/generate", async (req, res) => {
-  try {
-    const data = req.body;
-
-    // Box c: employer name + full address combined
-    const employerNameAndAddress = [
-      data.employerName,
-      data.employerAddress1,
-      data.employerAddress2,
-      [data.employerCity, data.employerState, data.employerZip].filter(Boolean).join(", "),
-    ].filter(Boolean).join("\n");
-
-    // Employee full address: street + city/state/zip combined into one field
-    const employeeFullAddress = [
-      data.employeeAddress1,
-      data.employeeAddress2,
-      [data.employeeCity, data.employeeState, data.employeeZip].filter(Boolean).join(", "),
-    ].filter(Boolean).join("\n");
-
-    const fillData = {
-      employeeSSN: data.employeeSSN || "",
-      employerEIN: data.employerEIN || "",
-      employerNameAndAddress: employerNameAndAddress,
-      controlNumber: data.controlNumber || "",
-      employeeFirstName: data.employeeFirstName || "",
-      employeeLastName: data.employeeLastName || "",
-      employeeSuffix: data.employeeSuffix || "",
-      employeeFullAddress: employeeFullAddress,
-      box1: data.box1 || "",
-      box2: data.box2 || "",
-      box3: data.box3 || "",
-      box4: data.box4 || "",
-      box5: data.box5 || "",
-      box6: data.box6 || "",
-      box7: data.box7 || "",
-      box8: data.box8 || "",
-      box9: data.box9 || "",
-      box10: data.box10 || "",
-      box11: data.box11 || "",
-      box12aCode: data.box12aCode || "",
-      box12aAmount: data.box12aAmount || "",
-      box12bCode: data.box12bCode || "",
-      box12bAmount: data.box12bAmount || "",
-      box12cCode: data.box12cCode || "",
-      box12cAmount: data.box12cAmount || "",
-      box12dCode: data.box12dCode || "",
-      box12dAmount: data.box12dAmount || "",
-      statutoryEmployee: data.statutoryEmployee || false,
-      retirementPlan: data.retirementPlan || false,
-      thirdPartySickPay: data.thirdPartySickPay || false,
-      box14Line1: data.box14Line1 || "",
-      box14Line2: data.box14Line2 || "",
-      box14Line3: data.box14Line3 || "",
-      state1: data.state1 || "",
-      employerStateId1: data.employerStateId1 || "",
-      state2: data.state2 || "",
-      employerStateId2: data.employerStateId2 || "",
-      stateWages1: data.stateWages1 || "",
-      stateWages2: data.stateWages2 || "",
-      stateTax1: data.stateTax1 || "",
-      stateTax2: data.stateTax2 || "",
-      localWages1: data.localWages1 || "",
-      localWages2: data.localWages2 || "",
-      localTax1: data.localTax1 || "",
-      localTax2: data.localTax2 || "",
-      localityName1: data.localityName1 || "",
-      localityName2: data.localityName2 || "",
-    };
-
-    // Load PDF template
-    const templateBytes = fs.readFileSync(TEMPLATE_PATH);
-    const pdfDoc = await PDFDocument.load(templateBytes, {
-      ignoreEncryption: true,
-    });
-    const form = pdfDoc.getForm();
-
-    // Fill all 6 copies
-    for (const copy of COPIES) {
-      fillCopy(form, copy, fillData);
-    }
-
-    // Flatten form so fields are not editable
-    form.flatten();
-
-    // Save
-    const pdfBytes = await pdfDoc.save();
-
-    // Create a unique filename
-    const timestamp = Date.now();
-    const safeName = (data.employeeLastName || "w2").replace(/[^a-zA-Z0-9]/g, "");
-    const filename = `W2_${safeName}_${timestamp}.pdf`;
-    const outputDir = path.join(__dirname, "..", "public");
-    if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
-
-    const pdfPath = path.join(outputDir, filename);
-    fs.writeFileSync(pdfPath, pdfBytes);
-
-    // Also create a ZIP
-    const zipFilename = `W2_${safeName}_${timestamp}.zip`;
-    const zipPath = path.join(outputDir, zipFilename);
-
-    const zip = new AdmZip();
-    zip.addFile(filename, pdfBytes);
-    zip.writeZip(zipPath);
-
-    // Save record to DB if user is logged in
     const userId = optionalUserId(req);
-    console.log("[W2 Wizard] Generate — userId:", userId, "auth header present:", !!req.headers.authorization);
-    if (userId) {
-      try {
-        const rec = await W2Record.create({
-          userId,
-          employerName: data.employerName,
-          employerEIN: data.employerEIN,
-          employeeFirstName: data.employeeFirstName,
-          employeeLastName: data.employeeLastName,
-          employeeSSN: data.employeeSSN,
-          taxYear: data.taxYear || new Date().getFullYear().toString(),
-          box1: data.box1,
-          box2: data.box2,
-          state1: data.state1,
-          pdfFile: `public/${filename}`,
-          zipFile: `public/${zipFilename}`,
-          filename,
-          paymentStatus: "success",
-          formData: data,
-        });
-        console.log("[W2 Wizard] DB save OK — record _id:", rec._id);
-      } catch (dbErr) {
-        console.error("[W2 Wizard] DB save error:", dbErr.message, dbErr.stack);
-      }
+    const fields = {
+      employerName: data.employerName,
+      employerEIN: normalized.employerEIN,
+      employeeFirstName: data.employeeFirstName,
+      employeeLastName: data.employeeLastName,
+      employeeSSN: normalized.employeeSSN,
+      taxYear: String(TAX_YEAR),
+      box1: normalized.box1,
+      box2: normalized.box2,
+      state1: normalized.state1,
+      formData: { ...data, ...normalized },
+    };
+
+    // Re-previewing an unpaid draft updates it; a paid record is never changed.
+    let record = await findDraft(data.w2Id);
+    if (record && record.paymentStatus === "draft") {
+      Object.assign(record, fields);
+      if (userId) record.userId = userId;
+      await record.save();
     } else {
-      console.warn("[W2 Wizard] No userId — W-2 will NOT be saved to dashboard");
+      record = await W2Record.create({ ...fields, userId: userId || undefined, paymentStatus: "draft" });
     }
+
+    const bytes = await renderW2(buildFillData(data, normalized), { preview: true });
+    const previewName = `w2-preview-${randomToken()}.pdf`;
+    writeW2File(previewName, bytes);
+    record.previewFile = previewName;
+    await record.save();
+    setTimeout(() => {
+      fs.rm(path.join(W2_DIRECTORY, previewName), { force: true }, () => {});
+    }, PREVIEW_LIFETIME_MS).unref();
 
     return res.json({
       success: true,
-      pdfFile: `public/${filename}`,
-      zipFile: `public/${zipFilename}`,
-      filename,
+      w2Id: String(record._id),
+      previewFile: `api/w2-wizard/file/${previewName}`,
+      warnings,
+      amount: PRICE_CENTS / 100,
+    });
+  } catch (err) {
+    console.error("[W2 Wizard] Preview error:", err);
+    return problem(res, 500, "The W-2 preview could not be prepared. Please try again.");
+  }
+});
+
+// ─── Payment intent (server-priced, tied to the stored draft) ────────────────
+router.get("/payment-intent", async (req, res) => {
+  try {
+    const record = await findDraft(req.query.w2Id);
+    if (!record) return problem(res, 404, "W-2 request not found. Please preview the W-2 first.", { secret: null });
+    if (record.paymentStatus === "success" || (record.freeAccess && record.freeAccess.granted)) {
+      return res.json({ secret: null, free: true, amount: 0 });
+    }
+    if (record.paymentIntentId) {
+      const existing = await stripe.paymentIntents.retrieve(record.paymentIntentId);
+      const reusable = ["requires_payment_method", "requires_confirmation", "requires_action"];
+      if (existing && existing.amount === PRICE_CENTS && reusable.includes(existing.status)) {
+        return res.json({ secret: existing.client_secret, free: false, amount: PRICE_CENTS / 100 });
+      }
+    }
+    const intent = await stripe.paymentIntents.create({
+      amount: PRICE_CENTS,
+      currency: "usd",
+      payment_method_types: ["card"],
+      statement_descriptor_suffix: "Saurellius W2",
+      metadata: { w2Id: String(record._id), product: "w2-2026" },
+    });
+    record.paymentIntentId = intent.id;
+    await record.save();
+    return res.json({ secret: intent.client_secret, free: false, amount: PRICE_CENTS / 100 });
+  } catch (err) {
+    console.error("[W2 Wizard] Payment intent error:", err.message);
+    return problem(res, 500, "Payment service temporarily unavailable. Please try again.", { secret: null });
+  }
+});
+
+// ─── Promo code (checked on the server only) ────────────────────────────────
+router.post("/redeem-coupon", async (req, res) => {
+  const record = await findDraft(req.body && req.body.w2Id);
+  if (!record) return problem(res, 404, "W-2 request not found.");
+  if (!couponMatches(req.body && req.body.code)) return res.status(403).json({ free: false, message: "That code is not valid." });
+  record.freeAccess = { granted: true, reason: "coupon", at: new Date() };
+  await record.save();
+  return res.json({ free: true });
+});
+
+// ─── Generate the final W-2 (only after payment) ────────────────────────────
+router.post("/generate", async (req, res) => {
+  try {
+    const record = await findDraft(req.body && req.body.w2Id);
+    if (!record) return problem(res, 404, "W-2 request not found.");
+    const userId = optionalUserId(req);
+    const entitlement = await verifyEntitlement(record, userId);
+    if (!entitlement.ok) return problem(res, 402, "Payment has not been completed for this W-2.", { code: "PAYMENT_REQUIRED" });
+
+    // Always rendered from the stored, validated request, never from the browser.
+    const stored = record.formData || {};
+    const { errors, normalized } = validateW2(stored);
+    if (errors.length) return problem(res, 400, errors[0], { errors });
+    const bytes = await renderW2(buildFillData(stored, normalized), { preview: false });
+
+    const token = randomToken();
+    const pdfName = `w2-${TAX_YEAR}-${token}.pdf`;
+    const zipName = `w2-${TAX_YEAR}-${token}.zip`;
+    const lastName = String(stored.employeeLastName || "employee").replace(/[^a-zA-Z0-9]/g, "") || "employee";
+    writeW2File(pdfName, bytes);
+    const zip = new AdmZip();
+    zip.addFile(`W-2_${TAX_YEAR}_${lastName}.pdf`, Buffer.from(bytes));
+    writeW2File(zipName, zip.toBuffer());
+
+    record.paymentStatus = "success";
+    record.paidVia = entitlement.via;
+    record.pdfFile = pdfName;
+    record.zipFile = zipName;
+    record.filename = `W-2_${TAX_YEAR}_${lastName}.pdf`;
+    if (userId && !record.userId) record.userId = userId;
+    await record.save();
+
+    return res.json({
+      success: true,
+      zipFile: `api/w2-wizard/file/${zipName}`,
+      pdfFile: `api/w2-wizard/file/${pdfName}`,
+      filename: record.filename,
     });
   } catch (err) {
     console.error("[W2 Wizard] Generate error:", err);
-    return res.status(500).json({ error: err.message, success: false });
+    return problem(res, 500, "The W-2 could not be created. If you were charged, please contact support.");
   }
+});
+
+// ─── Files: previews, and final files of a paid request ─────────────────────
+const FILE_NAME = /^w2-(?:preview-[0-9a-f]{32}\.pdf|\d{4}-[0-9a-f]{32}\.(?:pdf|zip))$/;
+
+router.get("/file/:name", async (req, res) => {
+  const name = String(req.params.name || "");
+  if (!FILE_NAME.test(name)) return res.status(404).end();
+  const record = await W2Record.findOne(
+    name.startsWith("w2-preview-") ? { previewFile: name } : { $or: [{ pdfFile: name }, { zipFile: name }] }
+  ).lean();
+  if (!record) return res.status(404).end();
+  if (!name.startsWith("w2-preview-") && record.paymentStatus !== "success") return res.status(404).end();
+  const filePath = path.join(W2_DIRECTORY, name);
+  if (!fs.existsSync(filePath)) return res.status(404).end();
+  res.set("Cache-Control", "no-store");
+  res.set("X-Content-Type-Options", "nosniff");
+  if (name.endsWith(".zip")) {
+    return res.download(filePath, `W-2_${TAX_YEAR}_${String(record.employeeLastName || "employee").replace(/[^a-zA-Z0-9]/g, "")}.zip`);
+  }
+  res.type("application/pdf");
+  return res.sendFile(filePath);
 });
 
 // ─── EFW2 E-File Download ────────────────────────────────────────────────────
@@ -769,196 +505,91 @@ router.get("/efile/:id", async (req, res) => {
 });
 
 // ─── Pre-fill W-2 from Paystub History ───────────────────────────────────────
-// Aggregates all paid paystubs for a user, groups by employer+employee,
-// re-computes per-period taxes, and returns W-2-ready totals.
+// Uses the same engine as the pay stubs: for each employer and employee, the
+// year-to-date figures on the last paid stub dated in the tax year.
 router.get("/prefill-from-paystubs", async (req, res) => {
   try {
     const userId = optionalUserId(req);
     if (!userId) return res.status(401).json({ error: "Not authenticated" });
 
     const Paystub = require("../models/Paystub");
-    const {
-      generateParams, convertDate, areDatesEqual, PAY_FREQUENCY,
-      EMPLOYMENT_STATUS, formatNumber,
-    } = require("../services/paystub.service");
+    const { buildPaystubSeries } = require("../services/paystub.service");
     const STATE_TAX = require("../config/state-tax.json");
-    const moment = require("moment");
-
-    const SS_WAGE_BASE = 184500;
+    const taxYear = String(req.query.year || TAX_YEAR);
 
     const stubs = await Paystub.find({
       "params.userId": userId.toString(),
       "params.paymentStatus": "success",
     }).lean();
 
-    if (!stubs.length) return res.json({ profiles: [] });
-
-    // Group by normalized employer+employee key
-    const groups = {};
+    // Latest paid stub in the tax year, per employer and employee.
+    const latest = new Map();
     for (const stub of stubs) {
       const p = stub.params || {};
-      const empName = (p.employee_name || "").trim().toLowerCase();
-      const compName = (p.company_name || "").trim().toLowerCase();
-      const key = `${compName}|||${empName}`;
-      if (!groups[key]) groups[key] = [];
-      groups[key].push(stub);
-    }
-
-    const taxYear = (req.query.year || new Date().getFullYear()).toString();
-
-    const profiles = [];
-    for (const [key, groupStubs] of Object.entries(groups)) {
+      if (String(p.worker_type || "").toLowerCase() === "contractor") continue; // contractors get a 1099, not a W-2
+      let series;
       try {
-        const latest = groupStubs[0];
-        const p = latest.params || {};
-        const days = PAY_FREQUENCY[p.pay_frequency] || 14;
-        const empStatus = p.employment_status;
-        const state = p.employee_state || "";
-        const maritalStatus = p.maritial_status || "Single Taxpayers";
-
-        // Accumulators for W-2 boxes
-        let totalGross = 0;       // Box 1
-        let totalFedTax = 0;      // Box 2
-        let totalSSWages = 0;     // Box 3
-        let totalSSTax = 0;       // Box 4
-        let totalMedWages = 0;    // Box 5
-        let totalMedTax = 0;      // Box 6
-        let totalStateWages = 0;  // Box 16
-        let totalStateTax = 0;    // Box 17
-        let periodCount = 0;
-
-        for (const stub of groupStubs) {
-          const sp = stub.params || {};
-          const payDates = Array.isArray(sp.pay_dates) ? sp.pay_dates : [];
-
-          for (let idx = 0; idx < payDates.length; idx++) {
-            const payDate = payDates[idx];
-            // Filter by tax year
-            const pd = moment(payDate, ["DD/MM/YYYY", "MM/DD/YYYY"]);
-            if (!pd.isValid() || pd.year().toString() !== taxYear) continue;
-
-            // Compute gross income for this period
-            let income;
-            if (empStatus === EMPLOYMENT_STATUS.Salary) {
-              income = parseFloat(
-                formatNumber((parseFloat(sp.annual_salary) / 365) * parseInt(days))
-              );
-            } else if (empStatus === EMPLOYMENT_STATUS.Hourly) {
-              const hw = Array.isArray(sp.hours_worked) ? sp.hours_worked[idx] : sp.hours_worked;
-              income = parseFloat(
-                formatNumber(parseFloat(sp.hourly_rate || 0) * parseFloat(hw || 0))
-              );
-            } else {
-              continue;
-            }
-
-            // Add additions for this period
-            const additions = (sp.additions || []).filter((el) => {
-              const ad = convertDate(el.payDate);
-              const pdd = convertDate(payDate);
-              return ad && pdd && areDatesEqual(ad, pdd);
-            });
-            const additionsTotal = additions.reduce((s, a) => s + parseFloat(a.amount || 0), 0);
-            const grossIncome = income + additionsTotal;
-
-            // Re-run tax calculations using same logic as paystub engine
-            const computed = generateParams({
-              income: formatNumber(income),
-              state,
-              maritial_status: maritalStatus,
-              employee_hiring_date: sp.hire_date ? convertDate(sp.hire_date) : null,
-              pay_date: convertDate(payDate),
-              days,
-              additions,
-              deductions: (sp.deductions || []).filter((el) => {
-                const dd = convertDate(el.payDate);
-                const pdd = convertDate(payDate);
-                return dd && pdd && areDatesEqual(dd, pdd);
-              }),
-              otherBenefits: (sp.otherBenefits || []).filter((el) => {
-                const bd = convertDate(el.payDate);
-                const pdd = convertDate(payDate);
-                return bd && pdd && areDatesEqual(bd, pdd);
-              }),
-              check_number: "",
-            });
-
-            const periodGross = parseFloat(computed.gross_income || 0);
-            // deductions_current = [federalTax, stateIncomeTax, sdiTax, medicareTax, ssTax, ...custom]
-            const dc = computed.deductions_current || [];
-            const fedTax = parseFloat(dc[0] || 0);
-            const stateTax = parseFloat(dc[1] || 0);
-            const medTax = parseFloat(dc[3] || 0);
-            const ssTax = parseFloat(dc[4] || 0);
-
-            totalGross += periodGross;
-            totalFedTax += fedTax;
-            totalMedWages += periodGross;
-            totalMedTax += medTax;
-            totalSSTax += ssTax;
-            totalStateWages += periodGross;
-            totalStateTax += stateTax;
-            periodCount++;
-          }
-        }
-
-        // Cap SS wages at wage base
-        totalSSWages = Math.min(totalGross, SS_WAGE_BASE);
-
-        if (periodCount === 0) continue;
-
-        const stateCode = STATE_TAX[state]?.stateCode || "";
-
-        // Parse employee name into first/last
-        const nameParts = (p.employee_name || "").trim().split(/\s+/);
-        const firstName = nameParts.slice(0, -1).join(" ") || nameParts[0] || "";
-        const lastName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : "";
-
-        profiles.push({
-          profileKey: key,
-          // Employer info (W-2 Boxes b, c)
-          employerEIN: (p.company_ein || "").replace(/-/g, ""),
-          employerName: p.company_name || "",
-          employerAddress1: [p.company_address, p.company_address_2].filter(Boolean).join(" "),
-          employerCity: p.company_city || "",
-          employerState: stateCode,
-          employerZip: p.companyZipCode || "",
-          // Employee info (W-2 Boxes a, e, f)
-          employeeSSN: (p.ssid || "").replace(/X/g, "").replace(/-/g, ""),
-          employeeFirstName: firstName,
-          employeeLastName: lastName,
-          employeeAddress1: [p.employee_address, p.employee_address_2].filter(Boolean).join(" "),
-          employeeCity: p.employee_city || "",
-          employeeState: stateCode,
-          employeeZip: p.employeeZipCode || "",
-          // Aggregated W-2 boxes
-          box1: formatNumber(totalGross),
-          box2: formatNumber(totalFedTax),
-          box3: formatNumber(totalSSWages),
-          box4: formatNumber(totalSSTax),
-          box5: formatNumber(totalMedWages),
-          box6: formatNumber(totalMedTax),
-          state1: stateCode,
-          stateWages1: formatNumber(totalStateWages),
-          stateTax1: formatNumber(totalStateTax),
-          // Meta
-          taxYear,
-          periodCount,
-          payFrequency: p.pay_frequency || "",
-          employmentStatus: empStatus || "",
-          totalGross: formatNumber(totalGross),
-        });
-      } catch (groupErr) {
-        console.error("[W2 Prefill] Error processing group:", key, groupErr.message);
+        series = buildPaystubSeries(p);
+      } catch (_) {
+        continue;
       }
+      const key = `${String(p.company_name || "").trim().toLowerCase()}|||${String(p.employee_name || "").trim().toLowerCase()}`;
+      series.forEach((out) => {
+        const summary = out.tax_summary;
+        if (!summary || summary.paymentDate.slice(0, 4) !== taxYear) return;
+        const current = latest.get(key);
+        if (!current || summary.paymentDate > current.summary.paymentDate) latest.set(key, { params: p, summary, out });
+      });
     }
 
-    // Sort: most pay periods first
-    profiles.sort((a, b) => b.periodCount - a.periodCount);
+    const money = (cents) => (cents / 100).toFixed(2);
+    const profiles = [];
+    for (const [key, { params: p, summary, out }] of latest) {
+      const ytd = summary.ytd;
+      const stateCode = (STATE_TAX[p.employee_state] && STATE_TAX[p.employee_state].stateCode) || "";
+      const nameParts = String(p.employee_name || "").trim().split(/\s+/);
+      const ssWages = Math.min(ytd.grossCents, SOCIAL_SECURITY.wageBase * 100);
+      profiles.push({
+        profileKey: key,
+        employerEIN: String(p.company_ein || "").replace(/-/g, ""),
+        employerName: p.company_name || "",
+        employerAddress1: [p.company_address, p.company_address_2].filter(Boolean).join(" "),
+        employerCity: p.company_city || "",
+        employerState: stateCode,
+        employerZip: p.companyZipCode || "",
+        // The stub shows only the last four digits; the full number must be entered.
+        employeeSSN: "",
+        employeeFirstName: nameParts.slice(0, -1).join(" ") || nameParts[0] || "",
+        employeeLastName: nameParts.length > 1 ? nameParts[nameParts.length - 1] : "",
+        employeeAddress1: [p.employee_address, p.employee_address_2].filter(Boolean).join(" "),
+        employeeCity: p.employee_city || "",
+        employeeState: stateCode,
+        employeeZip: p.employeeZipCode || "",
+        box1: money(ytd.grossCents),
+        box2: money(ytd.federalIncomeTaxCents),
+        box3: money(ssWages),
+        box4: money(ytd.socialSecurityCents),
+        box5: money(ytd.grossCents),
+        box6: money(ytd.medicareCents),
+        state1: stateCode,
+        stateWages1: ytd.stateIncomeTaxCents > 0 ? money(ytd.grossCents) : "",
+        stateTax1: ytd.stateIncomeTaxCents > 0 ? money(ytd.stateIncomeTaxCents) : "",
+        taxYear,
+        throughPaymentDate: summary.paymentDate,
+        payFrequency: p.pay_frequency || "",
+        totalGross: out.ytd_gross,
+        assumptions: [
+          `Year-to-date figures as of the stub paid ${summary.paymentDate}. Pay after that date is not included.`,
+          "Deductions entered on the stubs are treated as after-tax; pre-tax deductions (for example 401(k), section 125) would lower boxes 1, 3, 5 and 16 and belong in box 12 or 14a.",
+          "Pay periods before the first stub you bought are counted as regular pay at the same rate.",
+        ],
+      });
+    }
+    profiles.sort((a, b) => (a.throughPaymentDate < b.throughPaymentDate ? 1 : -1));
     return res.json({ profiles });
   } catch (err) {
     console.error("[W2 Prefill] Error:", err);
-    return res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: "Pay stub history could not be read." });
   }
 });
 
@@ -967,11 +598,20 @@ router.get("/my-w2s", async (req, res) => {
   try {
     const userId = optionalUserId(req);
     if (!userId) return res.status(401).json({ error: "Not authenticated" });
-    const records = await W2Record.find({ userId }).sort({ createdAt: -1 }).lean();
-    return res.json(records);
+    const records = await W2Record.find({ userId, paymentStatus: "success" })
+      .select("-formData -employeeSSN")
+      .sort({ createdAt: -1 })
+      .lean();
+    return res.json(
+      records.map((record) => ({
+        ...record,
+        zipFile: record.zipFile ? `api/w2-wizard/file/${record.zipFile}` : null,
+        pdfFile: record.pdfFile ? `api/w2-wizard/file/${record.pdfFile}` : null,
+      }))
+    );
   } catch (err) {
     console.error("[W2 Wizard] my-w2s error:", err.message);
-    return res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: "W-2 history could not be read." });
   }
 });
 

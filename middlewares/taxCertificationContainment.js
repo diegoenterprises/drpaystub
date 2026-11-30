@@ -12,9 +12,10 @@
  *    transcribed from IRS Publication 15-T and reproduced from the year's
  *    revenue procedure, whose state formulas are tested against each state's
  *    own examples and tables, and whose rules are selected by wage payment date.
- *  - W-2 wizard, legacy W-2 calculator, EFW2 export and new W-2 subscriptions:
- *    still CLOSED. Tax-year 2026 Form W-2 and EFW2 layout changes are not
- *    implemented yet.
+ *  - W-2 wizard: OPEN for the 2026 paper Form W-2 (validated against the 2026
+ *    General Instructions for Forms W-2 and W-3; box 12 codes TA, TP, TT and
+ *    box 14a/14b; server-side payment). The EFW2 e-file export, the legacy W-2
+ *    calculator and new W-2 subscriptions stay CLOSED.
  */
 
 const PROBLEM_TYPE =
@@ -32,8 +33,17 @@ const ALLOWLISTS = Object.freeze({
     // Administrators only; enforced again inside the route.
     Object.freeze({ method: "GET", path: "/test-email" }),
   ]),
+  // 2026 paper Form W-2 (all copies). The EFW2 e-file export (/efile/:id)
+  // stays closed: it has not been checked against SSA AccuWage.
   w2Wizard: Object.freeze([
     Object.freeze({ method: "GET", path: "/my-w2s" }),
+    Object.freeze({ method: "POST", path: "/preview" }),
+    Object.freeze({ method: "GET", path: "/payment-intent" }),
+    Object.freeze({ method: "POST", path: "/redeem-coupon" }),
+    Object.freeze({ method: "POST", path: "/generate" }),
+    Object.freeze({ method: "GET", path: "/prefill-from-paystubs" }),
+    // File names are checked again inside the route (random 128-bit names only).
+    Object.freeze({ method: "GET", pathPattern: /^\/file\/w2-[a-z0-9-]+\.(?:pdf|zip)$/ }),
   ]),
   legacyW2: Object.freeze([]),
 });
@@ -79,7 +89,9 @@ function createTaxProductGate(surface) {
     if (method === "OPTIONS") return next();
 
     const allowed = allowlist.some(
-      (route) => route.method === method && route.path === path
+      (route) =>
+        route.method === method &&
+        (route.pathPattern ? route.pathPattern.test(path) : route.path === path)
     );
     if (allowed) return next();
 

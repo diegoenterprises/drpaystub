@@ -149,21 +149,36 @@ test("final documents require a verified payment or an explicit free grant", () 
   assert.match(routes, /router\.get\("\/test-email",\s*auth\(\),\s*roleCheck\("admin"\)/);
 });
 
-test("W-2 wizard default-denies purchase, preview, generation, prefill, and EFW2 export", () => {
+test("W-2 wizard: the reviewed 2026 paper W-2 routes are open; EFW2 export stays closed", () => {
   const gate = createTaxProductGate("w2Wizard");
   const routes = declaredRoutes("routes/w2-wizard.js");
   assert.ok(routes.length > 0);
-
+  const open = new Set([
+    "GET /my-w2s",
+    "POST /preview",
+    "GET /payment-intent",
+    "POST /redeem-coupon",
+    "POST /generate",
+    "GET /prefill-from-paystubs",
+    "GET /file/:name",
+  ]);
   for (const route of routes) {
-    const concretePath = route.path.replace(":id", "507f1f77bcf86cd799439011");
+    const key = `${route.method} ${route.path}`;
+    const concretePath = route.path
+      .replace(":id", "507f1f77bcf86cd799439011")
+      .replace(":name", `w2-2026-${"a".repeat(32)}.pdf`);
     const result = invoke(gate, { method: route.method, url: concretePath });
-    if (route.method === "GET" && route.path === "/my-w2s") {
-      assert.equal(result.nextCalls, 1);
-      assert.equal(result.res.body, undefined);
+    if (open.has(key)) {
+      assert.equal(result.nextCalls, 1, key);
+      assert.equal(result.res.body, undefined, key);
     } else {
       assertBlocked(result);
     }
   }
+  assertBlocked(invoke(gate, { method: "GET", url: "/efile/507f1f77bcf86cd799439011" }));
+  // The file route only admits the random-name pattern.
+  assertBlocked(invoke(gate, { method: "GET", url: "/file/../../.env" }));
+  assertBlocked(invoke(gate, { method: "GET", url: "/file/W2_Smith_1723650000000.pdf" }));
 });
 
 test("unmounted legacy W-2 calculator remains entirely default-deny", () => {

@@ -1,6 +1,6 @@
 # Payroll-tax certification containment
 
-Status as of 2026-11-29: **pay stubs open, W-2 products closed.**
+Status as of 2026-11-30: **pay stubs and the 2026 paper Form W-2 open; EFW2 e-file export closed.**
 
 The gate in `middlewares/taxCertificationContainment.js` is default-deny: a
 route is reachable only when it is listed in code. It is deliberately not
@@ -77,18 +77,34 @@ agency: no agency certifies pay-stub software.
 7. American Samoa uses the federal method as an approximation; the Northern
    Mariana Islands wage and salary tax is not implemented.
 
+## 2026 paper Form W-2 (opened 2026-11-30)
+
+Open routes under `/api/w2-wizard`: `POST /preview`, `GET /payment-intent`,
+`POST /redeem-coupon`, `POST /generate`, `GET /file/:name` (random names only),
+`GET /prefill-from-paystubs`, `GET /my-w2s`.
+
+- Every request is checked by `services/w2/validation.js` against the 2026
+  General Instructions for Forms W-2 and W-3: box 12 codes (TA, TP and TT added,
+  CC removed), box 14a, box 14b Treasury Tipped Occupation Codes (required with
+  code TP; up to two; IRS list or "000"), box 9 blank, Social Security wage
+  base $184,500 and maximum $11,439, Medicare 1.45% plus 0.9% above $200,000,
+  SSN, EIN and state checks.
+- The form is the IRS's 2026 fill-in Form W-2. Its cover page tells the
+  employer that Copy A printed from it is for information only.
+- The W-2 is stored as a draft, priced on the server ($20), and produced only
+  after a payment of that amount for that W-2, a server-checked promo code, or
+  an administrator. It is rendered from the stored request, never from the
+  browser. Files carry the full SSN, so they are kept in `storage/w2`, outside
+  the public folder, under 128-bit random names.
+- The pay-stub prefill uses the same engine as the stubs (year-to-date figures
+  on the last paid stub of the year) and never fills the SSN.
+
 ## What stays closed
 
-W-2 routes:
-
-- `GET /api/w2-wizard/payment-intent`
-- `POST /api/w2-wizard/preview`
-- `POST /api/w2-wizard/generate`
-- `GET /api/w2-wizard/efile/:id`
-- `GET /api/w2-wizard/prefill-from-paystubs`
-- Any future route under `/api/w2-wizard` unless explicitly reviewed and
-  allowlisted. `GET /api/w2-wizard/my-w2s` (the customer's own history) stays
-  available.
+- `GET /api/w2-wizard/efile/:id` (EFW2 export): the file layout has not been
+  checked with SSA AccuWage, and a wrong file filed with the SSA is a real
+  problem for the employer. Employers file Copy A through SSA Business
+  Services Online.
 - Every route in the unmounted legacy `routes/w2.js` router.
 
 Sales and export paths:

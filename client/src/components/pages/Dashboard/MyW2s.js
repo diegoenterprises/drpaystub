@@ -149,21 +149,7 @@ class MyW2s extends Component {
                     >
                       <FaDownload style={{ fontSize: 12 }} /> Download
                     </button>
-                    <button
-                      onClick={() => this.handleEFileDownload(rec._id)}
-                      title="Download SSA E-File (EFW2 format)"
-                      style={{
-                        background: "linear-gradient(135deg, #f59e0b 0%, #d97706 100%)",
-                        border: "none", borderRadius: "var(--radius-md)",
-                        color: "#fff", fontSize: 13, fontWeight: 600, padding: "8px 16px",
-                        cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6,
-                        transition: "transform 0.15s ease",
-                      }}
-                      onMouseEnter={(e) => (e.currentTarget.style.transform = "translateY(-1px)")}
-                      onMouseLeave={(e) => (e.currentTarget.style.transform = "translateY(0)")}
-                    >
-                      <FaBolt style={{ fontSize: 12 }} /> E-File
-                    </button>
+                    {/* SSA e-file (EFW2) export is not offered: the file has not been checked with SSA AccuWage. */}
                   </div>
                 </div>
 

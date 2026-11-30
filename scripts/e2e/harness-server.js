@@ -19,6 +19,7 @@ process.env.JWT_SECRET = "local-e2e-secret";
 process.env.STRIPE_MODE = "dev";
 process.env.STRIPE_TEST_KEY = "sk_test_local_only";
 process.env.PAYSTUB_COUPON_CODE = process.env.PAYSTUB_COUPON_CODE || "LOCAL-E2E-CODE";
+process.env.W2_FILE_DIR = process.env.W2_FILE_DIR || path.join(require("os").tmpdir(), "w2-e2e-files");
 
 const mongoose = require(path.join(REPO, "node_modules/mongoose"));
 const store = new Map();
@@ -33,6 +34,23 @@ const Paystub = {
   async findById(id) { return store.get(String(id)) || null; },
   async findByIdAndUpdate(idOrFilter, update) { const id = typeof idOrFilter === "object" && idOrFilter._id ? idOrFilter._id : idOrFilter; const doc = store.get(String(id)); if (!doc) return null; for (const [k, v] of Object.entries(update)) setPath(doc, k, v); return doc; },
   find() { return { lean: async () => [...store.values()] }; },
+};
+// In-memory W-2 records with the few Mongoose methods the W-2 route uses.
+const w2Store = new Map();
+function w2Doc(fields) {
+  const doc = { _id: new mongoose.Types.ObjectId(), createdAt: new Date(), ...fields };
+  Object.defineProperty(doc, "save", { value: async () => { w2Store.set(String(doc._id), doc); return doc; } });
+  return doc;
+}
+const matches = (doc, query) => Object.entries(query).every(([k, v]) => {
+  if (k === "$or") return v.some((q) => matches(doc, q));
+  return String(doc[k]) === String(v);
+});
+const W2Record = {
+  async create(fields) { const doc = w2Doc(fields); w2Store.set(String(doc._id), doc); return doc; },
+  async findById(id) { return w2Store.get(String(id)) || null; },
+  findOne(query) { const doc = [...w2Store.values()].find((d) => matches(d, query)) || null; return { lean: async () => doc, then: (r) => r(doc) }; },
+  find(query) { const docs = [...w2Store.values()].filter((d) => matches(d, query)); const chain = { select: () => chain, sort: () => chain, lean: async () => docs }; return chain; },
 };
 const User = { findById() { const chain = { select: () => chain, lean: async () => null, then: (res) => res(null), catch: () => chain }; return chain; }, findByIdAndUpdate: async () => null };
 
@@ -54,6 +72,7 @@ Module._load = function (request, parent, isMain) {
   const resolved = (() => { try { return Module._resolveFilename(request, parent, isMain); } catch (e) { return null; } })();
   if (resolved === path.join(REPO, "models/Paystub.js")) return Paystub;
   if (resolved === path.join(REPO, "models/user.js")) return { User };
+  if (resolved === path.join(REPO, "models/W2Record.js")) return W2Record;
   return originalLoad.apply(this, arguments);
 };
 
@@ -66,6 +85,8 @@ app.use(blockUncertifiedGeneratedArtifact);
 app.use(express.static(path.join(REPO, "public")));
 app.use(express.static(path.join(REPO, "assets")));
 app.use("/api/paystub", require(path.join(REPO, "routes/paystub")));
+app.use("/api/w2-wizard", require(path.join(REPO, "routes/w2-wizard")));
+app.post("/__test/w2-mark-paid/:id", (req, res) => { const doc = w2Store.get(req.params.id); const it = doc && intents.get(doc.paymentIntentId); if (!it) return res.status(404).json({ ok: false }); it.status = "succeeded"; it.amount_received = Number(req.query.amount || it.amount); res.json({ ok: true }); });
 // test-only hooks
 app.post("/__test/mark-paid/:id", (req, res) => { const doc = store.get(req.params.id); const it = doc && intents.get(doc.params.paymentIntentId); if (!it) return res.status(404).json({ ok: false }); it.status = "succeeded"; it.amount_received = Number(req.query.amount || it.amount); res.json({ ok: true, intent: it }); });
 app.get("/__test/state", (req, res) => res.json({ paystubs: [...store.values()].map((d) => ({ id: String(d._id), paymentStatus: d.params.paymentStatus, paidVia: d.params.paidVia, paymentIntentId: d.params.paymentIntentId, freeAccess: d.params.freeAccess, worker_type: d.params.worker_type, employee_county: d.params.employee_county, pay_frequency: d.params.pay_frequency, pay_dates: d.params.pay_dates, actual_pay_dates: d.params.actual_pay_dates, annual_salary: d.params.annual_salary, keys: Object.keys(d.params) })), intents: [...intents.values()], created: calls.created }));
