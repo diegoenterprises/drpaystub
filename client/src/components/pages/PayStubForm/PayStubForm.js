@@ -440,7 +440,7 @@ export class PayStubForm extends Component {
     }
   };
   getStepLabel = (i) => {
-    const labels = { 1: "Company", 2: "Employee", 3: "Salary", 4: "Preview" };
+    const labels = { 1: "Company", 2: "Employee", 3: "Pay", 4: "Preview" };
     return labels[i] || "";
   };
 
@@ -530,87 +530,51 @@ export class PayStubForm extends Component {
       );
     }
 
+    const steps = [1, 2, 3, 4];
     return (
-      <div className="PayStubForm">
-        <div className="container">
-          <div className="row myProgressBar">
-            <div className="col-sm-12">
-              <h2 className="mb-3">Create your payroll stub now</h2>
-              <ul>
-                {[1, 2, 3, 4].map((i) => (
-                  <li
-                    key={i}
-                    className={this.getStepClass(i)}
-                    onClick={
-                      this.state[`step${i}Done`]
-                        ? () => this.changeStep(i)
-                        : null
-                    }
+      <div className="PayStubForm sx-wizard">
+        <div className="sx-wizard-head">
+          <div>
+            <div className="sx-label">Pay stub</div>
+            <h1 className="sx-wizard-title">Create a pay stub</h1>
+          </div>
+          <ol className="sx-stepper" aria-label="Steps">
+            {steps.map((i) => {
+              const done = this.state[`step${i}Done`] && i < this.state.step;
+              const current = this.state.step === i;
+              const reachable = this.state[`step${i}Done`] || i < this.state.step;
+              return (
+                <li key={i} className={`sx-stepper-item ${current ? "is-current" : ""} ${done ? "is-done" : ""}`}>
+                  <button
+                    type="button"
+                    onClick={reachable && !current ? () => this.changeStep(i) : undefined}
+                    disabled={!reachable && !current}
+                    aria-current={current ? "step" : undefined}
                   >
-                    {this.state[`step${i}Done`] && i < this.state.step ? (
-                      <i className="fa fa-check" style={{ fontSize: 16 }}></i>
-                    ) : (
-                      i
-                    )}
-                    <span className="step-label">{this.getStepLabel(i)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-          <div className="row progressBar">
-            <div className="col-sm-12">
-              {this.state.step !== 4 ? (
-                <p className="text-muted" style={{ marginBottom: 4 }}>
-                  Step {this.state.step} of 4 &mdash; Your reliable paystub is just a few details away
-                </p>
-              ) : (
-                <p className="text-muted" style={{ marginBottom: 4 }}>
-                  Your reliable paystub is ready
-                  <i className="fa fa-check greentick" aria-hidden="true"></i>
-                </p>
-              )}
-
-              <br />
-              <ProgressBar>
-                <ProgressBar
-                  variant="primary"
-                  now={this.state.progress}
-                  key={1}
-                />
-              </ProgressBar>
-            </div>
-          </div>
-          {this.state.step > 1 && this.state.step <= 4 && (
-            <div className="row previous-button">
-              <div className="col-sm-3 offset-3 mt-3">
-                <Button
-                  className="mx-3"
-                  variant="outline-primary"
-                  onClick={() => {
-                    const prevStep = this.state.step - 1;
-                    if (this.state[`step${prevStep}Done`]) {
-                      this.changeStep(prevStep);
-                    }
-                  }}
-                >
-                  <i className="fa fa-chevron-left" style={{ marginRight: 6, fontSize: 12 }}></i>
-                  Previous
-                </Button>
-              </div>
-            </div>
-          )}
-          <div className="row">
-            <div
-              className="col-sm-12"
-              key={this.state.step}
-              style={{
-                animation: "ive-card-rise 0.5s cubic-bezier(0.16, 1, 0.3, 1) both",
+                    <span className="sx-stepper-num">{done ? <i className="fa fa-check" /> : i}</span>
+                    <span className="sx-stepper-label">{this.getStepLabel(i)}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+        {this.state.step > 1 && (
+          <div className="sx-wizard-back">
+            <button
+              type="button"
+              className="sx-btn is-quiet"
+              onClick={() => {
+                const prevStep = this.state.step - 1;
+                if (this.state[`step${prevStep}Done`]) this.changeStep(prevStep);
               }}
             >
-              {this.showForms()}
-            </div>
+              <i className="fa fa-chevron-left"></i> Back to {this.getStepLabel(this.state.step - 1).toLowerCase()}
+            </button>
           </div>
+        )}
+        <div key={this.state.step} className="sx-wizard-body">
+          {this.showForms()}
         </div>
       </div>
     );

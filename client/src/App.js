@@ -1,6 +1,7 @@
 import React, { Suspense } from "react";
 import { Route, BrowserRouter as Router, Switch } from "react-router-dom";
 import "./App.scss";
+import "./styles/surface.scss";
 import ScrollToTop from "react-scroll-up";
 
 //redux
@@ -42,6 +43,7 @@ import SuccessForm from "./components/Success";
 import FailureForm from "./components/Failure";
 import TemplateShowcase from "./components/pages/TemplateShowcase/TemplateShowcase";
 import W2Wizard from "./components/pages/W2Wizard/W2Wizard";
+import Verify from "./components/pages/Verify/Verify";
 import MyW2s from "./components/pages/Dashboard/MyW2s";
 
 const MainLayout = () => {
@@ -90,6 +92,8 @@ const MainLayout = () => {
         <Route exact path="/blogs/:id" component={SingleBlog} />
         <Route exact path="/paystubs" component={PayStubForm} />
         <Route exact path="/paystubs/success/:id" component={Success} />
+        <Route exact path="/verify" component={Verify} />
+        <Route exact path="/verify/:code" component={Verify} />
         <Route exact path="/reviews" component={Review} />
         <Route exact path="/about" component={AboutUs} />
         <Route exact path="/privacyPolicy" component={Privacy} />

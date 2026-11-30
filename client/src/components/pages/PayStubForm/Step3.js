@@ -23,6 +23,9 @@ import {
 import { Col, Row } from "react-bootstrap";
 import { axios } from "../../../HelperFunctions/axios";
 import DigitalSignature from "./DigitalSignature";
+import { Panel } from "../../surface/Panel";
+import { PayCalendarDrawing } from "../../surface/Drawings";
+import { IconMoney } from "../../surface/Icons";
 
 const format1 = "DD /MMM/ YYYY";
 
@@ -33,6 +36,7 @@ function Step3(props) {
   }, []);
 
   const [reload, setReload] = useState(false);
+  const [calendar, setCalendar] = useState({ periods: [], perPeriod: 0, frequency: "" });
   const validationSchema = useMemo(
     () =>
       yup.object({
@@ -93,11 +97,13 @@ function Step3(props) {
   };
   const [payDate, setPayDate] = useState([new Date()]);
   const [hireDate, setHireDate] = useState();
-  const [salaried, setSalaried] = useState(
-    props.paid === "Hourly" ? false : true
-  );
+  // Coming back from the preview keeps the pay type that was chosen before.
+  const startsHourly =
+    (props.step3 && props.step3.employment_status === "Hourly") ||
+    (!(props.step3 && props.step3.employment_status) && props.paid === "Hourly");
+  const [salaried, setSalaried] = useState(!startsHourly);
   const [signature, setSignature] = useState();
-  const [hourly, setHourly] = useState(props.paid === "Hourly" ? true : false);
+  const [hourly, setHourly] = useState(startsHourly);
   const [annualSalary, setAnnualSalary] = useState();
 
   const payFrequency = {
@@ -131,35 +137,23 @@ function Step3(props) {
 
   // const [hourlyCheckbox, sethourlyCheckbox] = useState();
   return (
-    <div className="PayStubForm formStep mt-3 formStep3">
-      {/* <form onSubmit={handleSubmit(onSubmit)}> */}
-      <div
-        className="form-group required"
-        style={{ width: "100%", paddingLeft: "10%", paddingRight: "10%" }}
-      >
-        <span className="badge badge-pill badge-soft-primary">Step 3</span>
-        <h2>Salary Information</h2>
-        <hr />
-        <Typography>Note:</Typography>
-        <Typography style={{ fontStyle: "italic", fontSize: 13 }}>
-          <span style={{ color: "red" }}>*</span> marked fields are mandatory,
-          the rest are optional
-        </Typography>
-        <br />
-        <div class="mb-3">
-          <label for="exampleFormControlTextarea1" class="form-label">
-            Company Notes
+    <div className="sx-step">
+      <div>
+      <Panel className="sx-panel-single" icon={<IconMoney />} label="Step 3 · Pay" title={salaried ? "Salaried" : "Hourly"} tag={salaried ? "Annual salary" : "Rate x hours"} tagTone="info">
+        <div className="mb-3">
+          <label htmlFor="exampleFormControlTextarea1" className="form-label">
+            Notes printed on the stub <span className="text-muted">(Optional)</span>
           </label>
           <textarea
             ref={register}
             name="company_notes"
-            class="form-control"
+            className="form-control"
             id="exampleFormControlTextarea1"
-            placeholder="Please enter notes"
+            placeholder="Ex. Holiday pay included"
             rows="2"
           ></textarea>
         </div>
-        <label className="label-input">Employment status</label>
+        <label className="label-input">Pay type</label>
         <div className="position-relative">
           <div className="form-check-inline">
             <label className="form-check-label">
@@ -172,7 +166,7 @@ function Step3(props) {
                 }
                 name="employment_status"
                 value="Hourly"
-                // checked={content.employment_status == 'Hourly' ? true : false}
+                checked={hourly}
                 onChange={handleHourlyChange}
                 required
               />
@@ -182,7 +176,6 @@ function Step3(props) {
           <div className="form-check-inline">
             <label className="form-check-label">
               <input
-                aaa
                 ref={register}
                 type="radio"
                 className={
@@ -191,7 +184,7 @@ function Step3(props) {
                 }
                 name="employment_status"
                 value="Salary"
-                // checked={content.employment_status == 'Salaried' ? true : false}
+                checked={salaried}
                 onChange={handleSalariedChange}
                 required
               />
@@ -222,8 +215,10 @@ function Step3(props) {
           </button>
         </div>
 
+      </Panel>
         {salaried ? (
           <SalariedForm
+            onPreview={setCalendar}
             content={props.content}
             handleCheckNumber={props.handleCheckNumber}
             changeStep={props.changeStep}
@@ -236,6 +231,7 @@ function Step3(props) {
           />
         ) : (
           <HourlyForm
+            onPreview={setCalendar}
             content={props.content}
             handleCheckNumber={props.handleCheckNumber}
             changeStep={props.changeStep}
@@ -248,8 +244,12 @@ function Step3(props) {
           />
         )}
       </div>
-
-      {/* </form> */}
+      <aside className="sx-step-aside">
+        <Panel label="Pay calendar" tag="Live" tagTone="info">
+          <PayCalendarDrawing periods={calendar.periods} perPeriod={calendar.perPeriod} frequency={calendar.frequency} />
+          <p className="sx-caption">Each stub uses the tax rules of the year it is paid.</p>
+        </Panel>
+      </aside>
     </div>
   );
 }

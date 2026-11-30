@@ -1,0 +1,212 @@
+"use strict";
+
+// VERMONT — state income tax withholding, wages paid in 2026.
+//
+// Source: Vermont Department of Taxes publication GB-1210-2026, "2026 Income
+// Tax Withholding Instructions, Tables, and Charts", effective January 1, 2026
+// (read in full on 2026-11-30, 18 pages), and Form W-4VT (Rev. 12/18).
+// Every number below was copied from those two documents.
+// See docs/certification/states/VT.md.
+
+module.exports = {
+  stateCode: "VT",
+  stateName: "VERMONT",
+  taxYear: 2026,
+  effectiveFrom: "2026-01-01",
+  status: "official",
+  hasWageIncomeTax: true,
+  sources: [
+    {
+      title: "GB-1210-2026, 2026 Income Tax Withholding Instructions, Tables, and Charts",
+      publisher: "Vermont Department of Taxes",
+      url: "https://tax.vermont.gov/sites/tax/files/documents/GB-1210-2026.pdf",
+      revision: "Effective January 1, 2026",
+      retrievedOn: "2026-11-30",
+      pages: "p.3-4 instructions; p.5-6 Vermont Percentage Method Withholding Tables (weekly, biweekly, semimonthly, monthly, quarterly, annual, daily) with the allowance value under each table and the worked example ($1,800 weekly, married, 2 allowances = $45.77); p.7+ wage bracket charts",
+    },
+    {
+      title: "Form W-4VT, Employee's Withholding Allowance Certificate",
+      publisher: "Vermont Department of Taxes",
+      url: "https://tax.vermont.gov/sites/tax/files/documents/W-4VT.pdf",
+      revision: "Rev. 12/18",
+      retrievedOn: "2026-11-30",
+      pages: "Filing status boxes; Vermont Allowances Worksheet lines 1-6; Exempt line",
+    },
+    {
+      title: "Vermont State Income Tax Withholding, bulletin NFC-26-1780320782 (cross-check only; matches GB-1210-2026)",
+      publisher: "USDA National Finance Center",
+      url: "https://help.nfc.usda.gov/bulletins/2026/1780320782.htm",
+      revision: "Published June 9, 2026",
+      retrievedOn: "2026-11-29",
+      pages: "Annual tables and allowance value",
+    },
+  ],
+
+  params: {
+    // Annual value of one withholding allowance (GB-1210-2026, annual table footnote: $5400.00).
+    allowanceValue: 5400,
+
+    // Annual tables. Used for pay frequencies without a printed table (semiannual).
+    rateSchedules: {
+      S: [
+        { over: 0, base: 0, rate: 0 },
+        { over: 3925, base: 0, rate: 0.0335 },
+        { over: 54675, base: 1700.13, rate: 0.066 },
+        { over: 126775, base: 6458.73, rate: 0.076 },
+        { over: 260225, base: 16600.93, rate: 0.0875 },
+      ],
+      M: [
+        { over: 0, base: 0, rate: 0 },
+        { over: 11775, base: 0, rate: 0.0335 },
+        { over: 96475, base: 2837.45, rate: 0.066 },
+        { over: 216525, base: 10760.75, rate: 0.076 },
+        { over: 323825, base: 18915.55, rate: 0.0875 },
+      ],
+    },
+
+    // The printed "Vermont Percentage Method Withholding Tables (for wages paid in 2026)",
+    // keyed by payroll periods per year. "Over X but not over Y": a boundary amount stays
+    // in the lower row. Wages are reduced by allowances x the per-period allowance value
+    // printed under each table. Civil union partners use the Married table.
+    periodTables: {
+      // WEEKLY PAYROLLS
+      52: {
+        allowanceValue: 103.85,
+        S: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 75, base: 0, rate: 0.0335 },
+          { over: 1051, base: 32.7, rate: 0.066 },
+          { over: 2438, base: 124.24, rate: 0.076 },
+          { over: 5004, base: 319.25, rate: 0.0875 },
+        ],
+        M: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 226, base: 0, rate: 0.0335 },
+          { over: 1855, base: 54.57, rate: 0.066 },
+          { over: 4164, base: 206.96, rate: 0.076 },
+          { over: 6227, base: 363.75, rate: 0.0875 },
+        ],
+      },
+      // BIWEEKLY PAYROLLS
+      26: {
+        allowanceValue: 207.69,
+        S: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 151, base: 0, rate: 0.0335 },
+          { over: 2103, base: 65.39, rate: 0.066 },
+          { over: 4876, base: 248.41, rate: 0.076 },
+          { over: 10009, base: 638.52, rate: 0.0875 },
+        ],
+        M: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 453, base: 0, rate: 0.0335 },
+          { over: 3711, base: 109.14, rate: 0.066 },
+          { over: 8328, base: 413.87, rate: 0.076 },
+          { over: 12455, base: 727.52, rate: 0.0875 },
+        ],
+      },
+      // SEMIMONTHLY PAYROLLS
+      24: {
+        allowanceValue: 225,
+        S: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 164, base: 0, rate: 0.0335 },
+          { over: 2278, base: 70.82, rate: 0.066 },
+          { over: 5282, base: 269.08, rate: 0.076 },
+          { over: 10843, base: 691.72, rate: 0.0875 },
+        ],
+        M: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 491, base: 0, rate: 0.0335 },
+          { over: 4020, base: 118.22, rate: 0.066 },
+          { over: 9022, base: 448.35, rate: 0.076 },
+          { over: 13493, base: 788.15, rate: 0.0875 },
+        ],
+      },
+      // MONTHLY PAYROLLS
+      12: {
+        allowanceValue: 450,
+        S: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 327, base: 0, rate: 0.0335 },
+          { over: 4556, base: 141.67, rate: 0.066 },
+          { over: 10565, base: 538.27, rate: 0.076 },
+          { over: 21685, base: 1383.39, rate: 0.0875 },
+        ],
+        M: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 981, base: 0, rate: 0.0335 },
+          { over: 8040, base: 236.48, rate: 0.066 },
+          { over: 18044, base: 896.74, rate: 0.076 },
+          { over: 26985, base: 1576.26, rate: 0.0875 },
+        ],
+      },
+      // QUARTERLY PAYROLLS
+      4: {
+        allowanceValue: 1350,
+        S: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 981, base: 0, rate: 0.0335 },
+          { over: 13669, base: 425.05, rate: 0.066 },
+          { over: 31694, base: 1614.7, rate: 0.076 },
+          { over: 65056, base: 4150.21, rate: 0.0875 },
+        ],
+        M: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 2944, base: 0, rate: 0.0335 },
+          { over: 24119, base: 709.36, rate: 0.066 },
+          { over: 54131, base: 2690.15, rate: 0.076 },
+          { over: 80956, base: 4728.85, rate: 0.0875 },
+        ],
+      },
+      // ANNUAL PAYROLLS
+      1: {
+        allowanceValue: 5400,
+        S: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 3925, base: 0, rate: 0.0335 },
+          { over: 54675, base: 1700.13, rate: 0.066 },
+          { over: 126775, base: 6458.73, rate: 0.076 },
+          { over: 260225, base: 16600.93, rate: 0.0875 },
+        ],
+        M: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 11775, base: 0, rate: 0.0335 },
+          { over: 96475, base: 2837.45, rate: 0.066 },
+          { over: 216525, base: 10760.75, rate: 0.076 },
+          { over: 323825, base: 18915.55, rate: 0.0875 },
+        ],
+      },
+    },
+
+    // DAILY or MISCELLANEOUS PAYROLLS (per day): wages divided by the days in the period.
+    dailyTable: {
+        allowanceValue: 20.77,
+        S: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 15.1, base: 0, rate: 0.0335 },
+          { over: 210.3, base: 6.54, rate: 0.066 },
+          { over: 487.6, base: 24.84, rate: 0.076 },
+          { over: 1000.9, base: 63.85, rate: 0.0875 },
+        ],
+        M: [
+          { over: 0, base: 0, rate: 0 },
+          { over: 45.3, base: 0, rate: 0.0335 },
+          { over: 371.1, base: 10.91, rate: 0.066 },
+          { over: 832.8, base: 41.39, rate: 0.076 },
+          { over: 1245.5, base: 72.75, rate: 0.0875 },
+        ],
+      },
+
+    // Form W-4VT, Vermont Allowances Worksheet, applied when the wizard supplies only
+    // filing status and dependents:
+    //   line 1: 1 for the employee;  line 2: 1 if filing jointly and the spouse does not work;
+    //   line 3: number of dependents;  line 4: 1 if filing as head of household.
+    certificateDefaults: {
+      selfAllowances: 1,
+      spouseAllowances: 1,
+      perDependentAllowances: 1,
+      headOfHouseholdAllowances: 1,
+    },
+  },
+};

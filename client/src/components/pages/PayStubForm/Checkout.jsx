@@ -23,6 +23,7 @@ export const Checkout = ({
   amount,
   paystubId,
   template,
+  downloadQuery,
   setPaymentStatus,
   paydates,
 }) => {
@@ -31,12 +32,16 @@ export const Checkout = ({
   const [couponError, setCouponError] = useState(false);
   const [isFree, setIsFree] = useState(false);
   const [payError, setPayError] = useState(null);
+  // The amount charged is set by the server; this is only what it reports.
+  const [serverAmount, setServerAmount] = useState(null);
+  const displayAmount = serverAmount !== null ? serverAmount : amount;
 
   const loadApp = async () => {
     try {
       const { data } = await axios.get(
-        `/api/paystub/payment-intent?amount=${amount}`
+        `/api/paystub/payment-intent?paystubId=${encodeURIComponent(paystubId)}`
       );
+      if (typeof data.amount === "number") setServerAmount(data.amount);
       if (data.error) {
         console.error("[Checkout] Payment intent error:", data.error);
         setPayError("Payment service temporarily unavailable. Please try again.");
@@ -55,21 +60,30 @@ export const Checkout = ({
   };
 
   const handleCoupon = async () => {
-    if (coupon === "DIEGOX1911") {
-      setIsFree(true);
-      setPaymentStatus("completed");
-    } else {
-      setCoupon("");
-      setCouponError(true);
-      setTimeout(() => setCouponError(false), 3000);
+    // Promo codes are checked by the server, never in the browser.
+    try {
+      const { data } = await axios.post("/api/paystub/redeem-coupon", {
+        paystubId,
+        code: coupon.trim(),
+      });
+      if (data && data.free) {
+        setIsFree(true);
+        setPaymentStatus("completed");
+        return;
+      }
+    } catch (err) {
+      // fall through to the invalid-code message
     }
+    setCoupon("");
+    setCouponError(true);
+    setTimeout(() => setCouponError(false), 3000);
   };
 
   useEffect(() => {
-    if (amount) {
+    if (amount && paystubId) {
       loadApp();
     }
-  }, [amount]);
+  }, [amount, paystubId]);
 
   if (isFree) {
     return (
@@ -130,14 +144,14 @@ export const Checkout = ({
               {paydates} {paydates === 1 ? "period" : "periods"}
             </span>
           </div>
-          <span className="checkout-line-price">${amount}</span>
+          <span className="checkout-line-price">${displayAmount}</span>
         </div>
 
         <div className="checkout-divider"></div>
 
         <div className="checkout-total-row">
           <span className="checkout-total-label">Total</span>
-          <span className="checkout-total-amount">${amount}</span>
+          <span className="checkout-total-amount">${displayAmount}</span>
         </div>
 
         <div className="checkout-promo">
@@ -200,8 +214,9 @@ export const Checkout = ({
             <CheckoutForm
               paystubId={paystubId}
               template={template}
+              downloadQuery={downloadQuery}
               secret={secret}
-              amount={amount}
+              amount={displayAmount}
             />
           </Elements>
         )}

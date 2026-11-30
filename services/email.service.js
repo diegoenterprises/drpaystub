@@ -192,7 +192,7 @@ const sendEmail = async (to, zipSrc, employee_name) => {
       <p style="margin:0 0 16px;color:#CBD5E1">Thank you for choosing Saurellius. Your payroll document has been successfully created and is attached to this email.</p>
       ${divider()}
       ${infoRow("PDF", "Your pay stub PDF is attached below")}
-      ${infoRow("&bull;", "Document includes embedded security layers")}
+      ${infoRow("&bull;", "Each PDF is password-protected")}
       ${infoRow("&bull;", "Ready for immediate use")}
       ${divider()}
       <p style="margin:0 0 12px;color:#94A3B8;font-size:14px">You can also access your documents anytime from your account dashboard.</p>

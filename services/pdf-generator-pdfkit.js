@@ -4,6 +4,9 @@ const path = require("path");
 const crypto = require("crypto");
 const sharp = require("sharp");
 const QRCode = require("qrcode");
+const { detectImageType } = require("../middlewares/safeImageUpload");
+const { readCompanyLogo } = require("./company-logo");
+const { verificationUrl, shortVerificationUrl, formatCode } = require("./verification");
 
 // ─── Saurellius Logo (SVG → PNG buffer, cached at module load) ──────────────
 var _logoBuffer = null;
@@ -26,18 +29,30 @@ var _logoBuffer = null;
     .catch(function(err) { console.warn("[PDF] Logo conversion failed:", err.message); });
 })();
 
-// ─── Payroll Metadata Profiles ───────────────────────────────────────────────
-const PAYROLL_PROFILES = [
-  { producer: "ADP Workforce Now v12.4.1", creator: "ADP Payroll Engine", author: "ADP, LLC" },
-  { producer: "Paychex Flex v8.2.0", creator: "Paychex Payroll Processing", author: "Paychex, Inc." },
-  { producer: "Gusto Payroll v5.1.3", creator: "Gusto Pay Engine", author: "Gusto, Inc." },
-  { producer: "QuickBooks Payroll v24.0", creator: "Intuit Payroll Services", author: "Intuit Inc." },
-  { producer: "Workday HCM v2024.1", creator: "Workday Payroll", author: "Workday, Inc." },
-];
+// ─── Document metadata ───────────────────────────────────────────────────────
+// Every PDF says what actually produced it. A pay statement prepared here is the
+// employer's own record, rendered by Saurellius; it must never claim to come
+// from another company's payroll system.
+const DOCUMENT_METADATA = Object.freeze({
+  producer: "Saurellius by Dr. Paystub Corp.",
+  creator: "Saurellius",
+  author: "Dr. Paystub Corp.",
+});
 
-function getPayrollProfile(companyName) {
-  const hash = crypto.createHash("md5").update(companyName || "default").digest("hex");
-  return PAYROLL_PROFILES[parseInt(hash.substring(0, 8), 16) % PAYROLL_PROFILES.length];
+const PROVENANCE_LINE =
+  "Prepared with Saurellius by Dr. Paystub Corp. from information supplied by the employer.";
+
+function documentInfo(params, generationDate) {
+  return {
+    Title: "Pay Statement - " + ((params && params.employee_name) || "Employee"),
+    Author: DOCUMENT_METADATA.author,
+    Subject: "Pay Statement " + ((params && params.date) || ""),
+    Keywords: "pay statement, earnings",
+    Creator: DOCUMENT_METADATA.creator,
+    Producer: DOCUMENT_METADATA.producer,
+    CreationDate: generationDate,
+    ModDate: generationDate,
+  };
 }
 
 function generateDocumentHash(params) {
@@ -52,6 +67,16 @@ function generateDocumentHash(params) {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+// Shortens a label so it never runs into the next column (current font).
+function fitLabel(doc, text, maxWidth) {
+  var label = String(text === undefined || text === null ? "" : text);
+  if (doc.widthOfString(label) <= maxWidth) return label;
+  while (label.length > 1 && doc.widthOfString(label + "...") > maxWidth) {
+    label = label.slice(0, -1);
+  }
+  return label.replace(/\s+$/, "") + "...";
+}
 
 function fmt$(val) {
   const n = parseFloat(val);
@@ -92,7 +117,168 @@ var TEMPLATE_THEMES = {
   6: { TABLE_BG: [179,245,239], BORDER_CLR: [136,221,213], ENG_WORDS: [136,221,213], TOTAL_BG: [136,221,213] },       // Teal
 };
 
-function drawPaystub(doc, params, template, qrBuffer) {
+// ─── Mailer geometry (letter sheet, Z-fold pressure-seal self-mailer) ───────
+// Positions in points (72 per inch), measured from the top and left edges.
+// Published stock specifications used:
+//  - Greatland 80349 "11\" Pressure Seal Multi-Purpose Z Fold Form", 8 1/2 x 11:
+//    horizontal perforations 1/2", 3 2/3", 4 1/16", 6 5/6", 7 1/3", 7 5/6";
+//    vertical perforations 1/2" left and right.
+//  - Greatland 80346 / 80499 (8 1/2 x 14 pressure seal): the same 1/2" side
+//    strips and a 1/2" strip "from the top".
+//  - Laser check stock with the check at the bottom (Designs n Print 3442,
+//    Taylor 9709B, Ennis/PrintXcel 3673 series): perforations every 3 2/3",
+//    so the check is the bottom third and detaches at 7 1/3".
+// A Z-fold puts the folds at 3 2/3" and 7 1/3". When the sheet is folded, the
+// 1/2" strip at the top and the strips either side of the 7 1/3" fold stack
+// on one long edge of the sealed mailer, and the side strips form its two
+// short edges: the recipient tears off both sides and that edge to open it.
+// The 4 1/16" perforation on the blank form is not drawn: its purpose is not
+// published, and a line there would run through the earnings table.
+const MAILER_GUIDES = Object.freeze({
+  pageWidth: 612,
+  pageHeight: 792,
+  sideStripLeft: 36, // 1/2"
+  sideStripRight: 576, // 8 1/2" - 1/2"
+  topStrip: 36, // 1/2"
+  foldUpper: 264, // 3 2/3"
+  stripAboveCheck: 492, // 6 5/6"
+  checkPerforation: 528, // 7 1/3": lower fold, check detaches here
+  stripBelowCheck: 564, // 7 5/6"
+});
+
+// Areas the printed content must stay inside (between the tear strips).
+const STATEMENT_AREA = Object.freeze({ x: 48, y: 44, width: 516, bottom: 486 });
+const VOUCHER_AREA = Object.freeze({ x: 48, y: 570, width: 516, bottom: 786 });
+
+// The standard (digital) layout: the original design at full size, with one
+// dashed line above the check.
+const STANDARD_STATEMENT_AREA = Object.freeze({ x: 30, y: 14, width: 552, bottom: 545 });
+const STANDARD_VOUCHER_AREA = Object.freeze({ x: 30, y: 561, width: 552, bottom: 784 });
+const STANDARD_TEAR_LINE_Y = 555;
+
+const FORMATS = Object.freeze(["standard", "mailer"]);
+
+/** Layout choice from the request: { format, printGuides }. */
+function normalizeLayout(options) {
+  const o = options || {};
+  const format = FORMATS.includes(o.format) ? o.format : "standard";
+  return {
+    format,
+    // Tear and fold lines are printed on the mailer layout unless the stock is
+    // already perforated.
+    printGuides: format === "mailer" ? o.printGuides !== false && o.printGuides !== "false" && o.printGuides !== "0" : false,
+    verification: o.verification || null,
+    preview: Boolean(o.preview),
+  };
+}
+
+// The original single tear line and side marks of the standard layout.
+function drawStandardGuides(doc) {
+  var R = 582;
+  doc.save();
+  doc.dash(5, { space: 3 });
+  doc.moveTo(30, STANDARD_TEAR_LINE_Y).lineTo(R, STANDARD_TEAR_LINE_Y).lineWidth(0.7).strokeColor([102, 102, 102]).stroke();
+  doc.undash();
+  doc.restore();
+  doc.save();
+  doc.rotate(90, { origin: [R + 10, 210] });
+  doc.font("Helvetica").fontSize(6).fillColor([102, 102, 102]);
+  doc.text("\u00A9 2024, 2025, 2026, SAURELLIUS", R + 7, 210, { lineBreak: false });
+  doc.restore();
+  doc.save();
+  doc.rotate(90, { origin: [R + 10, 470] });
+  doc.font("Helvetica-Bold").fontSize(7).fillColor([0, 0, 0]);
+  doc.text("TEAR HERE", R + 7, 479, { lineBreak: false });
+  doc.moveTo(R + 7, 470).lineTo(R + 13, 470).lineTo(R + 10, 475.5).closePath().fill([0, 0, 0]);
+  doc.restore();
+}
+
+function perforation(doc, x1, y1, x2, y2) {
+  doc.save();
+  doc.dash(3, { space: 2 });
+  doc.moveTo(x1, y1).lineTo(x2, y2).lineWidth(0.5).strokeColor([120, 120, 120]).stroke();
+  doc.undash();
+  doc.restore();
+}
+
+// Tear-off perforations, the fold mark and their labels, drawn on top of the
+// page at the positions above.
+function drawMailerGuides(doc) {
+  var G = MAILER_GUIDES;
+  var GRAY = [110, 110, 110];
+  perforation(doc, G.sideStripLeft, 0, G.sideStripLeft, G.pageHeight);
+  perforation(doc, G.sideStripRight, 0, G.sideStripRight, G.pageHeight);
+  [G.topStrip, G.stripAboveCheck, G.checkPerforation, G.stripBelowCheck].forEach(function(yy) {
+    perforation(doc, 0, yy, G.pageWidth, yy);
+  });
+
+  // Upper fold: short marks in both side strips (a fold, not a perforation).
+  doc.save();
+  doc.lineWidth(0.6).strokeColor(GRAY);
+  doc.moveTo(6, G.foldUpper).lineTo(30, G.foldUpper).stroke();
+  doc.moveTo(G.pageWidth - 30, G.foldUpper).lineTo(G.pageWidth - 6, G.foldUpper).stroke();
+  doc.restore();
+  doc.font("Helvetica").fontSize(5).fillColor(GRAY);
+  doc.text("FOLD", 8, G.foldUpper + 2, { lineBreak: false });
+  doc.text("FOLD", G.pageWidth - 28, G.foldUpper + 2, { lineBreak: false });
+
+  // Side-strip labels, reading up the left strip and down the right strip.
+  doc.save();
+  doc.rotate(-90, { origin: [20, 400] });
+  doc.font("Helvetica-Bold").fontSize(5.5).fillColor(GRAY);
+  doc.text("TEAR OFF SIDE STRIP ALONG PERFORATION", 20 - 80, 400 - 3, { width: 160, align: "center", lineBreak: false });
+  doc.restore();
+
+  doc.save();
+  doc.rotate(90, { origin: [G.pageWidth - 20, 150] });
+  doc.font("Helvetica").fontSize(6).fillColor([102, 102, 102]);
+  doc.text("\u00A9 2024, 2025, 2026, SAURELLIUS", G.pageWidth - 20 - 60, 150 - 3, { width: 120, align: "center", lineBreak: false });
+  doc.restore();
+
+  // "TEAR HERE" in the right strip, pointing down at the strips around the
+  // lower fold (tearing them off also separates the check).
+  var tearLabelCenter = G.stripAboveCheck - 44;
+  doc.save();
+  doc.rotate(90, { origin: [G.pageWidth - 20, tearLabelCenter] });
+  doc.font("Helvetica-Bold").fontSize(7).fillColor([0, 0, 0]);
+  doc.text("TEAR HERE", G.pageWidth - 20 - 30, tearLabelCenter - 3.5, { width: 60, align: "center", lineBreak: false });
+  doc.restore();
+  doc.moveTo(G.pageWidth - 23, G.stripAboveCheck - 12).lineTo(G.pageWidth - 17, G.stripAboveCheck - 12)
+    .lineTo(G.pageWidth - 20, G.stripAboveCheck - 6).closePath().fill([0, 0, 0]);
+
+  // Strip labels.
+  doc.font("Helvetica").fontSize(5).fillColor(GRAY);
+  doc.text("TEAR OFF", G.sideStripLeft + 6, G.topStrip / 2 - 2.5, { lineBreak: false });
+  doc.text("TEAR OFF", G.sideStripLeft + 6, (G.stripAboveCheck + G.checkPerforation) / 2 - 2.5, { lineBreak: false });
+  doc.text("TEAR OFF  \u00B7  CHECK SEPARATES AT THE FOLD", G.sideStripLeft + 6, (G.checkPerforation + G.stripBelowCheck) / 2 - 2.5, { lineBreak: false });
+}
+
+// Scale and offset that fit a block drawn in the original design coordinates
+// (sourceX..sourceX+sourceWidth, sourceTop..sourceBottom) into an area.
+function fitTransform(area, sourceX, sourceWidth, sourceTop, sourceBottom) {
+  var scale = Math.min(area.width / sourceWidth, (area.bottom - area.y) / Math.max(1, sourceBottom - sourceTop));
+  var tx = area.x + (area.width - sourceWidth * scale) / 2 - sourceX * scale;
+  var ty = area.y - sourceTop * scale;
+  return { scale: scale, tx: tx, ty: ty };
+}
+
+// Lowest point of the statement block in design coordinates, from the row counts.
+function statementBottom(params) {
+  var TH = 19, TR = 17;
+  var nEarn = (params.earnings_labels && params.earnings_labels.length > 0) ? params.earnings_labels.length : 1;
+  var nDed = (params.deduction_labels || []).length;
+  var nBen = Math.min(6, (Array.isArray(params.benefits_labels) ? params.benefits_labels : []).filter(function(label, i) {
+    var amount = Array.isArray(params.benefits_amount) ? params.benefits_amount[i] : "";
+    return String(label || "").trim() !== "" || String(amount || "").trim() !== "";
+  }).length);
+  var left = 158 + TH + nEarn * TR + TR + TH + nDed * TR + TR + 2;
+  var right = 158 + TH + nBen * TR + TH + TR * Math.max(2, 5 - nBen);
+  return Math.max(left, right, 150);
+}
+
+function drawPaystub(doc, params, template, qrBuffer, layoutOptions) {
+  var layout = normalizeLayout(layoutOptions);
+  var mailer = layout.format === "mailer";
   var tpl = template || 1;
   var theme = TEMPLATE_THEMES[tpl] || TEMPLATE_THEMES[1];
 
@@ -123,12 +309,30 @@ function drawPaystub(doc, params, template, qrBuffer) {
   // ══════════════════════════════════════════════════════════════
   // SECTION 1: EARNINGS STATEMENT
   // ══════════════════════════════════════════════════════════════
+  // Drawn in the original design coordinates, fitted between the top tear
+  // strip and the strip above the check (STATEMENT_AREA).
+  var fit1 = fitTransform(mailer ? STATEMENT_AREA : STANDARD_STATEMENT_AREA, L, R - L, 14, statementBottom(params));
+  doc.save();
+  doc.translate(fit1.tx, fit1.ty);
+  doc.scale(fit1.scale);
+
+  // Company logo uploaded on Step 1 (optional), then the company name beside it.
+  var nameX = L;
+  var companyLogo = readCompanyLogo(params.company_logo_path);
+  if (companyLogo) {
+    try {
+      doc.image(companyLogo, L, 16, { fit: [46, 38], align: "center", valign: "center" });
+      nameX = L + 54;
+    } catch (e) {
+      nameX = L; // an image PDFKit cannot draw is left out
+    }
+  }
 
   // Company name (italic bold, top-left)
   doc.font("Helvetica-BoldOblique").fontSize(15).fillColor(BLACK);
-  doc.text(params.company_name || "Company", L, 24, { lineBreak: false });
+  doc.text(fitLabel(doc, params.company_name || "Company", 300 - nameX - 10), nameX, 24, { lineBreak: false });
   doc.font("Helvetica-Oblique").fontSize(9).fillColor(BLACK);
-  doc.text(params.state || "", L, 42, { lineBreak: false });
+  doc.text(params.state || "", nameX, 42, { lineBreak: false });
 
   // "Earnings Statement" title (right of center)
   doc.font("Helvetica-Bold").fontSize(19).fillColor(BLACK);
@@ -161,7 +365,7 @@ function drawPaystub(doc, params, template, qrBuffer) {
   doc.fillColor(BLACK).text(params.startDate || "", 410, py, { lineBreak: false });
   py += 15;
   doc.fillColor(GRAY).text("Period Ending:", 300, py, { lineBreak: false });
-  doc.fillColor(BLACK).text(params.actualPayDate || "", 410, py, { lineBreak: false });
+  doc.fillColor(BLACK).text(params.endDate || params.pay_date || params.actualPayDate || "", 410, py, { lineBreak: false });
   py += 15;
   doc.fillColor(GRAY).text("Pay date:", 300, py, { lineBreak: false });
   doc.fillColor(BLACK).text(params.actualPayDate || params.date || "", 410, py, { lineBreak: false });
@@ -171,15 +375,19 @@ function drawPaystub(doc, params, template, qrBuffer) {
   doc.font("Helvetica").fontSize(9).fillColor(BLACK);
   doc.text("SSN: " + (params.ssid || "XXX-XX-XXXX"), L, ey, { lineBreak: false });
   ey += 13;
-  doc.text("Taxable Marital Status: " + (params.maritial_status || "Single Taxpayers"), L, ey, { lineBreak: false });
+  doc.text("Taxable Marital Status: " + (params.filing_status_label || params.maritial_status || ""), L, ey, { lineBreak: false });
   ey += 13;
-  doc.text("Exemptions/Allowances:", L, ey, { lineBreak: false });
-  ey += 12;
-  doc.text("Federal: 12.00", L + 10, ey, { lineBreak: false });
-  ey += 11;
-  doc.text("State: 4.00", L + 10, ey, { lineBreak: false });
-  ey += 11;
-  doc.text("Medicare: 1.45", L + 10, ey, { lineBreak: false });
+  // The withholding basis actually used for this statement (filing status and
+  // dependents, state, rule year), supplied by the tax engine.
+  var withholdingLines = Array.isArray(params.withholding_lines) ? params.withholding_lines.slice(0, 4) : [];
+  if (withholdingLines.length > 0) {
+    doc.text("Exemptions/Allowances:", L, ey, { lineBreak: false });
+    ey += 12;
+    withholdingLines.forEach(function(line, lineIndex) {
+      doc.text(fitLabel(doc, line, 250), L + 10, ey, { lineBreak: false });
+      ey += 11;
+    });
+  }
 
   // Employee name + state (right-center)
   doc.font("Helvetica-Bold").fontSize(13).fillColor(BLACK);
@@ -224,13 +432,17 @@ function drawPaystub(doc, params, template, qrBuffer) {
   earningsLabels.forEach(function(label, i) {
     box(LT, y, LW, TR, WHITE, BORDER_CLR, 0.3);
     doc.font("Helvetica").fontSize(8).fillColor(BLACK);
-    doc.text(label, c0, y + 4, { lineBreak: false });
-    if (params.hourly_rate) {
+    doc.text(fitLabel(doc, label, c1 - c0 - 4), c0, y + 4, { lineBreak: false });
+    if (params.hourly_rate && i === 0) {
       doc.text(String(params.hourly_rate), c1, y + 4, { lineBreak: false });
       doc.text(String(params.hours_worked || ""), c2, y + 4, { lineBreak: false });
     }
     doc.text(fmt$(incomeArr[i] || incomeArr[0]), c3, y + 4, { lineBreak: false });
-    doc.text(fmt$(params.ytd_gross || incomeArr[i] || incomeArr[0]), c4, y + 4, { lineBreak: false });
+    // Each earnings line shows its own year-to-date amount.
+    var lineYtd = Array.isArray(params.income_ytd) && params.income_ytd[i] !== undefined
+      ? params.income_ytd[i]
+      : (params.ytd_gross || incomeArr[i] || incomeArr[0]);
+    doc.text(fmt$(lineYtd), c4, y + 4, { lineBreak: false });
     y += TR;
   });
 
@@ -257,7 +469,7 @@ function drawPaystub(doc, params, template, qrBuffer) {
   dedLabels.forEach(function(label, i) {
     box(LT, y, LW, TR, WHITE, BORDER_CLR, 0.3);
     doc.font("Helvetica").fontSize(8).fillColor(BLACK);
-    doc.text(label, c1, y + 4, { lineBreak: false });
+    doc.text(fitLabel(doc, label, c3 - c1 - 4), c1, y + 4, { lineBreak: false });
     doc.text("-" + fmt$(dedCurrent[i] || "0"), c3, y + 4, { lineBreak: false });
     doc.text("-" + fmt$(dedYtd[i] || "0"), c4, y + 4, { lineBreak: false });
     y += TR;
@@ -278,43 +490,58 @@ function drawPaystub(doc, params, template, qrBuffer) {
   doc.text("Other Benefits and Information", RX + 5, rty + 5, { lineBreak: false });
   doc.text("Amount", RX + RW - 42, rty + 5, { lineBreak: false });
 
-  box(RX, rty + TH, RW, TH, WHITE, BORDER_CLR, 0.3);
-  doc.font("Helvetica-Bold").fontSize(8).fillColor(BLACK);
-  doc.text("Important Notes", RX + 5, rty + TH + 5, { lineBreak: false });
+  // Benefits entered on the form (title and amount), one row each.
+  var benefitLabels = Array.isArray(params.benefits_labels) ? params.benefits_labels : [];
+  var benefitAmounts = Array.isArray(params.benefits_amount) ? params.benefits_amount : [];
+  var benefitRows = [];
+  benefitLabels.forEach(function(label, i) {
+    if (String(label || "").trim() !== "" || String(benefitAmounts[i] || "").trim() !== "") {
+      benefitRows.push([String(label || "Benefit"), benefitAmounts[i]]);
+    }
+  });
+  var MAX_BENEFIT_ROWS = 6;
+  if (benefitRows.length > MAX_BENEFIT_ROWS) {
+    // Keep the table inside its box: the last row totals whatever did not fit.
+    var shown = benefitRows.slice(0, MAX_BENEFIT_ROWS - 1);
+    var restTotal = benefitRows.slice(MAX_BENEFIT_ROWS - 1).reduce(function(sum, row) {
+      return sum + (parseFloat(row[1]) || 0);
+    }, 0);
+    shown.push(["Other benefits (" + (benefitRows.length - shown.length) + ")", restTotal]);
+    benefitRows = shown;
+  }
+  var bty = rty + TH;
+  benefitRows.forEach(function(row) {
+    box(RX, bty, RW, TR, WHITE, BORDER_CLR, 0.3);
+    doc.font("Helvetica").fontSize(8).fillColor(BLACK);
+    doc.text(fitLabel(doc, row[0], RW - 62), RX + 5, bty + 4, { lineBreak: false });
+    doc.text(fmt$(row[1] || "0"), RX + RW - 56, bty + 4, { width: 51, align: "right", lineBreak: false });
+    bty += TR;
+  });
 
-  // Notes area
-  var notesH = TR * 5;
-  box(RX, rty + TH * 2, RW, notesH, WHITE, BORDER_CLR, 0.3);
+  box(RX, bty, RW, TH, WHITE, BORDER_CLR, 0.3);
+  doc.font("Helvetica-Bold").fontSize(8).fillColor(BLACK);
+  doc.text("Important Notes", RX + 5, bty + 5, { lineBreak: false });
+
+  // Notes area (shrinks as benefit rows are added, never below two rows)
+  var notesH = TR * Math.max(2, 5 - benefitRows.length);
+  box(RX, bty + TH, RW, notesH, WHITE, BORDER_CLR, 0.3);
   if (params.company_notes) {
     doc.font("Helvetica").fontSize(7).fillColor(GRAY);
-    doc.text(params.company_notes, RX + 5, rty + TH * 2 + 5, { width: RW - 10 });
+    doc.text(params.company_notes, RX + 5, bty + TH + 5, { width: RW - 10, height: notesH - 8, ellipsis: true });
   }
 
-  // Copyright text (vertical, right edge)
-  doc.save();
-  doc.rotate(90, { origin: [R + 10, 210] });
-  doc.font("Helvetica").fontSize(6).fillColor(GRAY);
-  doc.text("\u00A9 2024, 2025, 2026, SAURELLIUS", R + 7, 210, { lineBreak: false });
-  doc.restore();
-
-  doc.save();
-  doc.rotate(90, { origin: [R + 10, 340] });
-  doc.font("Helvetica-Bold").fontSize(7).fillColor(BLACK);
-  doc.text("\u25BC TEAR HERE", R + 7, 340, { lineBreak: false });
-  doc.restore();
+  doc.restore(); // end of the statement block
 
   // ══════════════════════════════════════════════════════════════
   // SECTION 2: CHECK VOUCHER
   // ══════════════════════════════════════════════════════════════
-
-  // Dashed tear line
-  y = Math.max(y + 16, 555);
+  // Drawn in the original design coordinates (561 to 784), fitted below the
+  // tear strip under the check perforation (VOUCHER_AREA).
+  y = 561;
+  var fit2 = fitTransform(mailer ? VOUCHER_AREA : STANDARD_VOUCHER_AREA, L, R - L, 561, 784);
   doc.save();
-  doc.dash(5, { space: 3 });
-  doc.moveTo(L, y).lineTo(R, y).lineWidth(0.7).strokeColor(GRAY).stroke();
-  doc.undash();
-  doc.restore();
-  y += 6;
+  doc.translate(fit2.tx, fit2.ty);
+  doc.scale(fit2.scale);
 
   // ── Holographic gradient fingerprint authentication strip (template-independent) ──
   var barH = 18;
@@ -416,8 +643,29 @@ function drawPaystub(doc, params, template, qrBuffer) {
 
   // Check number (red, right-aligned)
   var checkNumber = params.check_number || ("D" + Math.floor(100000 + Math.random() * 900000));
+  // Verification QR code in the clear corner of the check (quiet zone kept
+  // white); the check number sits to its left.
+  var QR_SIZE = 46;
+  var qrX = R - QR_SIZE;
+  var qrY = y - 2;
+  if (layout.verification && layout.verification.qrBuffer) {
+    doc.image(layout.verification.qrBuffer, qrX, qrY, { width: QR_SIZE, height: QR_SIZE });
+  } else {
+    doc.save();
+    doc.dash(2, { space: 2 });
+    doc.rect(qrX + 2, qrY + 2, QR_SIZE - 4, QR_SIZE - 4).lineWidth(0.6).strokeColor(GRAY).stroke();
+    doc.undash();
+    doc.restore();
+    doc.font("Helvetica").fontSize(4.4).fillColor(GRAY);
+    doc.text("Verification QR code issued with the final document", qrX + 4, qrY + 13, { width: QR_SIZE - 8, align: "center" });
+  }
+  doc.save();
+  doc.rotate(-90, { origin: [qrX - 4, qrY + QR_SIZE / 2] });
+  doc.font("Helvetica-Bold").fontSize(4.4).fillColor(GRAY);
+  doc.text("SCAN TO VERIFY", qrX - 4 - QR_SIZE / 2, qrY + QR_SIZE / 2 - 2.2, { width: QR_SIZE, align: "center", lineBreak: false });
+  doc.restore();
   doc.font("Helvetica-Bold").fontSize(22).fillColor(RED_CHECK);
-  doc.text(String(checkNumber), R - 160, y, { width: 150, align: "right", lineBreak: false });
+  doc.text(String(checkNumber), R - 170, y, { width: 150 - QR_SIZE + 4, align: "right", lineBreak: false });
 
   // Employee name + state (left)
   y += 8;
@@ -477,33 +725,26 @@ function drawPaystub(doc, params, template, qrBuffer) {
   // Authorized signature line
   doc.moveTo(330, y + 14).lineTo(R - 8, y + 14).lineWidth(0.7).strokeColor(DARK_LINE).stroke();
   doc.font("Helvetica").fontSize(7).fillColor(GRAY);
-  doc.text("AUTHORIZED SIGNATURE ()", 348, y + 18, { lineBreak: false });
-  doc.text("VOID AFTER 90 DAYS", 348, y + 28, { lineBreak: false });
+  doc.text(fitLabel(doc, "AUTHORIZED SIGNATURE" + (params.manager ? " (" + params.manager + ")" : ""), 150), 348, y + 18, { lineBreak: false });
+  doc.text("VOID AFTER 180 DAYS", 348, y + 28, { lineBreak: false });
 
-  // Signature image (if provided — supports base64 data URL from signature pad or file path)
+  // Signature drawn on the signature pad (a PNG or JPEG data URL). A file path
+  // is never accepted here: this value comes from the browser.
   if (params.sign) {
     try {
       var sigData = params.sign;
-      if (typeof sigData === "string" && sigData.startsWith("data:image")) {
-        var base64 = sigData.split(",")[1];
-        if (base64) {
-          var sigBuffer = Buffer.from(base64, "base64");
+      if (typeof sigData === "string" && /^data:image\/(?:png|jpeg);base64,/.test(sigData)) {
+        var sigBuffer = Buffer.from(sigData.slice(sigData.indexOf(",") + 1), "base64");
+        if (detectImageType(sigBuffer, ["png", "jpeg"])) {
           doc.image(sigBuffer, 340, y - 6, { width: 120, height: 24 });
         }
-      } else if (typeof sigData === "string" && fs.existsSync(sigData)) {
-        doc.image(sigData, 340, y - 6, { width: 120, height: 24 });
       }
     } catch (e) { /* signature not available, skip */ }
   }
 
-  // QR code (if company website provided)
-  if (qrBuffer && params.company_website) {
-    var qrSize = 52;
-    var qrX = R - qrSize - 2;
-    var qrY = y - 8;
-    doc.image(qrBuffer, qrX, qrY, { width: qrSize, height: qrSize });
-    doc.font("Helvetica").fontSize(4.5).fillColor(GRAY);
-    doc.text(params.company_website.replace(/^https?:\/\//, "").replace(/\/$/, ""), qrX - 30, qrY + qrSize + 2, { width: qrSize + 60, align: "center", lineBreak: false });
+  if (params.company_website) {
+    doc.font("Helvetica").fontSize(6).fillColor(GRAY);
+    doc.text(fitLabel(doc, String(params.company_website).replace(/^https?:\/\//, "").replace(/\/$/, ""), 200), L + 62, y + 35, { lineBreak: false });
   }
 
   // Bottom security bar
@@ -517,14 +758,26 @@ function drawPaystub(doc, params, template, qrBuffer) {
   box(L + barW * 0.45, y, barW * 0.55, 14, [196, 203, 229], null);
   doc.font("Helvetica-Bold").fontSize(5).fillColor([51, 51, 51]);
   doc.text("HOLD AT AN ANGLE TO VIEW WHEN CHECKING THE ENDORSEMENT", L + barW * 0.45 + 8, y + 4, { lineBreak: false });
+
+  // Provenance: says plainly, on the page, what produced this statement.
+  doc.font("Helvetica").fontSize(6).fillColor(GRAY);
+  var provenance = PROVENANCE_LINE;
+  if (layout.verification && layout.verification.displayCode) {
+    provenance += " Verify at drpaystub.net/verify, code " + layout.verification.displayCode + ".";
+  }
+  doc.text(provenance, L, Math.min(y + 19, 778), { width: barW, align: "center", lineBreak: false });
+  doc.restore(); // end of the check block
+
+  if (!mailer) drawStandardGuides(doc);
+  else if (layout.printGuides) drawMailerGuides(doc);
 }
 
 // ─── Create Preview PDF ──────────────────────────────────────────────────────
 // Generates a preview PDF using PDFKit with built-in Helvetica fonts.
 // This replaces the old SVG→sharp→PNG pipeline.
 
-async function createHighResImage(outputPath, params, template) {
-  return new Promise(async function(resolve, reject) {
+async function createHighResImage(outputPath, params, template, layoutOptions) {
+  return new Promise(function(resolve, reject) {
     // If params is not an object (legacy HTML string), create minimal PDF
     if (typeof params !== "object" || params === null || Buffer.isBuffer(params)) {
       var simpleDoc = new PDFDocument({ size: "letter", margin: 50 });
@@ -536,25 +789,16 @@ async function createHighResImage(outputPath, params, template) {
       return;
     }
 
-    // Generate QR code buffer if company website is provided
-    var qrBuffer = null;
-    if (params.company_website) {
-      try {
-        var url = params.company_website;
-        if (!/^https?:\/\//i.test(url)) url = "https://" + url;
-        qrBuffer = await QRCode.toBuffer(url, { type: "png", width: 200, margin: 1, color: { dark: "#000000", light: "#ffffff" } });
-      } catch (e) { /* skip QR if generation fails */ }
-    }
-
     var doc = new PDFDocument({
       size: "letter",
       margins: { top: 0, bottom: 0, left: 0, right: 0 },
+      info: documentInfo(params, new Date()),
       compress: true,
       autoFirstPage: true,
     });
 
     var stream = doc.pipe(fs.createWriteStream(outputPath));
-    drawPaystub(doc, params, template, qrBuffer);
+    drawPaystub(doc, params, template, null, { ...(layoutOptions || {}), verification: null, preview: true });
 
     // Add PREVIEW watermark overlay (only on preview, not final download)
     var pages = doc.bufferedPageRange();
@@ -581,29 +825,36 @@ async function createHighResImage(outputPath, params, template) {
   });
 }
 
-// ─── Snappt-Resistant Secure PDF Generator ───────────────────────────────────
-// Generates PDFs with all anti-detection layers:
-//   1. Direct PDFKit rendering (built-in Helvetica, no image dependency)
-//   2. Authentic payroll software metadata
-//   3. Full invisible text layer mirroring ALL visible content
-//   4. PDF permissions matching real payroll software
-//   5. Owner password, PDF 1.7, content stream compression
-//   6. Dual integrity hashes for document verification
+// ─── Final (purchased) PDF ───────────────────────────────────────────────────
+// The same visible pay statement as the preview, without the PREVIEW watermark.
+// The file is password-protected because it carries a Social Security number,
+// and its metadata names Saurellius as the software that produced it. Nothing
+// is hidden in the file: what a reader sees is all there is.
 
 async function generateSecurePDF(imagePath, outputPath, params, options) {
-  // imagePath kept for backward API compatibility but ignored — we draw directly
-  // Generate QR code buffer if company website is provided
-  var qrBuffer = null;
-  if (params.company_website) {
+  // imagePath is kept for backward API compatibility; the page is drawn directly.
+  // options.verification = { code } adds the verification QR code; the URL is
+  // built here so the printed code and the QR always agree.
+  var layoutOptions = { format: options && options.format, printGuides: options && options.printGuides };
+  if (options && options.verification && options.verification.code) {
+    var code = options.verification.code;
+    var url = verificationUrl(code);
+    // The QR holds the short form in capitals (QR "alphanumeric" mode), which
+    // gives a smaller, sturdier pattern; /v/ redirects to /verify/. Error
+    // correction "Q" (25%) so a fold, a crease or toner wear still scans.
+    var qrText = shortVerificationUrl(code);
+    var qrOptions = { type: "png", errorCorrectionLevel: "Q", width: 400, margin: 2, color: { dark: "#000000", light: "#ffffff" } };
+    var qrPng;
     try {
-      var qrUrl = params.company_website;
-      if (!/^https?:\/\//i.test(qrUrl)) qrUrl = "https://" + qrUrl;
-      qrBuffer = await QRCode.toBuffer(qrUrl, { type: "png", width: 200, margin: 1, color: { dark: "#000000", light: "#ffffff" } });
-    } catch (e) { /* skip QR if generation fails */ }
+      qrPng = await QRCode.toBuffer([{ data: qrText, mode: "alphanumeric" }], qrOptions);
+    } catch (qrErr) {
+      // Any character outside the alphanumeric set: byte mode still scans.
+      qrPng = await QRCode.toBuffer(qrText, qrOptions);
+    }
+    layoutOptions.verification = { code: code, url: url, displayCode: formatCode(code), qrBuffer: qrPng };
   }
 
   return new Promise(function(resolve, reject) {
-    var profile = getPayrollProfile(params.company_name);
     var generationDate = params._generationTimestamp
       ? new Date(params._generationTimestamp)
       : new Date();
@@ -612,16 +863,7 @@ async function generateSecurePDF(imagePath, outputPath, params, options) {
     var doc = new PDFDocument({
       size: "letter",
       margins: { top: 0, bottom: 0, left: 0, right: 0 },
-      info: {
-        Title: "Pay Statement - " + (params.employee_name || "Employee"),
-        Author: profile.author,
-        Subject: "Payroll Statement " + (params.date || ""),
-        Keywords: "payroll, pay statement, earnings, direct deposit",
-        Creator: profile.creator,
-        Producer: profile.producer,
-        CreationDate: generationDate,
-        ModDate: generationDate,
-      },
+      info: documentInfo(params, generationDate),
       permissions: {
         printing: "highResolution",
         modifying: false,
@@ -639,147 +881,12 @@ async function generateSecurePDF(imagePath, outputPath, params, options) {
     });
 
     var stream = doc.pipe(fs.createWriteStream(outputPath));
-
-    // ── Layer 1: Draw the paystub directly with PDFKit ──
     var tplNum = (options && options.template) || params._template || 1;
-    drawPaystub(doc, params, tplNum, qrBuffer);
-
-    // ── Layer 2: Full invisible text layer ──
-    // Real payroll PDFs have ALL text as selectable/searchable content.
-    // Font size 0.1pt, white at 0.1% opacity = invisible to eye, readable by extractors.
-    var T = function(text, x, ty, opts) {
-      if (!text && text !== 0) return;
-      doc.fontSize(0.1).fillColor("white").fillOpacity(0.001);
-      doc.text(String(text), x, ty, Object.assign({ continued: false }, opts || {}));
-    };
-
-    // Company header
-    T("PAY STATEMENT", 250, 20);
-    T(params.company_name, 30, 28);
-    T(params.company_address, 30, 36);
-    T(params.company_phone ? "Tel: " + params.company_phone : "", 30, 44);
-    T(params.company_ein ? "EIN: " + params.company_ein : "", 30, 52);
-    T("Earnings Statement", 300, 24);
-    T(params.actualPayDate || params.date, 410, 52);
-    T(params.startDate ? "Period: " + params.startDate : "", 410, 67);
-
-    // Employee info
-    T("EMPLOYEE", 30, 62);
-    T(params.employee_name, 30, 72);
-    T(params.employee_address, 30, 80);
-    T("SSN: " + (params.ssid || ""), 30, 88);
-    T(params.employee_Id ? "Employee ID: " + params.employee_Id : "", 30, 96);
-    T("Taxable Marital Status: " + (params.maritial_status || ""), 30, 104);
-
-    // Earnings table
-    var ty = 158;
-    T("Earnings", 30, ty);
-    T("Rate", 100, ty);
-    T("Hours", 155, ty);
-    T("This period", 210, ty);
-    T("Year to date", 280, ty);
-    ty += 19;
-
-    var eLabels = params.earnings_labels || ["Regular"];
-    var eIncome = Array.isArray(params.income) ? params.income : [params.income || "0"];
-    eLabels.forEach(function(label, i) {
-      T(label, 30, ty);
-      if (params.hourly_rate) {
-        T(fmt$(params.hourly_rate) + " x " + (params.hours_worked || ""), 100, ty);
-      }
-      T(fmt$(eIncome[i] || eIncome[0]), 210, ty);
-      T(fmt$(params.ytd_gross || eIncome[i] || eIncome[0]), 280, ty);
-      ty += 17;
-    });
-    T("Gross Pay", 30, ty);
-    T(fmt$(params.currentTotal), 210, ty);
-    T(fmt$(params.ytd_gross), 280, ty);
-    ty += 20;
-
-    // Deductions
-    if (params.deduction_labels && params.deduction_labels.length > 0) {
-      T("Deductions", 30, ty);
-      T("Statutory", 100, ty);
-      ty += 19;
-      params.deduction_labels.forEach(function(label, i) {
-        T(label, 100, ty);
-        var curDed = params.deductions_current ? params.deductions_current[i] : "0";
-        var ytdDed = params.deduction_ytd ? params.deduction_ytd[i] : "0";
-        T("-" + fmt$(curDed), 210, ty);
-        T("-" + fmt$(ytdDed), 280, ty);
-        ty += 17;
-      });
-    }
-
-    // Net pay
-    T("Net Pay", 30, ty);
-    T(fmt$(params.net_pay), 210, ty);
-    T(params.ytd_netPay ? fmt$(params.ytd_netPay) : "", 280, ty);
-    ty += 20;
-
-    // Check voucher text
-    T("VERIFY DOCUMENT AUTHENTICITY", 200, ty + 20);
-    T(params.check_number || "", 500, ty + 30);
-    T(params.employee_name, 45, ty + 50);
-    T(params.state || "", 45, ty + 60);
-    T("Payroll check number: " + (params.check_number || ""), 300, ty + 50);
-    T("Pay date: " + (params.actualPayDate || params.date || ""), 300, ty + 60);
-    T("Social Security No " + (params.ssid || ""), 300, ty + 70);
-    T("Pay to the order of: " + (params.employee_name || "").toUpperCase(), 30, ty + 90);
-    var netPayVal = parseFloat(params.net_pay) || 0;
-    T(numberToWords(netPayVal), 92, ty + 110);
-    T(fmt$(params.net_pay), 500, ty + 110);
-    T("THIS IS NOT A CHECK", 92, ty + 130);
-    T("NON-NEGOTIABLE", 92, ty + 140);
-    T("VOID AFTER 180 DAYS", 92, ty + 150);
-    T("AUTHORIZED SIGNATURE", 348, ty + 140);
-
-    // Notes & bank info
-    if (params.company_notes) T(params.company_notes, 30, ty + 160);
-    if (params.manager) T("Authorized: " + params.manager, 30, ty + 170);
-    if (params.bank_name) {
-      T("DIRECT DEPOSIT INFORMATION", 30, ty + 180);
-      T(params.bank_name, 30, ty + 190);
-    }
-    T("THE ORIGINAL DOCUMENT HAS SAURELLIUS WATERMARK", 30, ty + 200);
-
-    // ── Layer 3: Verified employer address security layer ──
-    // Embeds Google-verified employer address data as invisible metadata for document authenticity
-    var verifiedAddr = null;
-    try { verifiedAddr = params.company_address_verified ? JSON.parse(params.company_address_verified) : null; } catch(e) {}
-    if (verifiedAddr && verifiedAddr.placeId) {
-      doc.fontSize(0.1).fillColor("white").fillOpacity(0.001);
-      T("VERIFIED_EMPLOYER_ADDRESS:" + (verifiedAddr.formatted || ""), 30, ty + 210);
-      T("PLACE_ID:" + verifiedAddr.placeId, 30, ty + 218);
-      T("GEO:" + (verifiedAddr.lat || "") + "," + (verifiedAddr.lng || ""), 30, ty + 226);
-      T("LOCALITY:" + (verifiedAddr.city || "") + "|" + (verifiedAddr.stateCode || "") + "|" + (verifiedAddr.zip || ""), 30, ty + 234);
-      if (verifiedAddr.county) T("COUNTY:" + verifiedAddr.county, 30, ty + 242);
-    }
-
-    // ── Layer 4: Micro-hash footer ──
-    var addrHash = verifiedAddr ? crypto.createHash("sha256")
-      .update((verifiedAddr.placeId || "") + "|" + (verifiedAddr.lat || "") + "|" + (verifiedAddr.lng || ""))
-      .digest("hex").substring(0, 8).toUpperCase() : "UNVERIFIED";
-    doc.fontSize(1).fillColor("white").fillOpacity(0.01);
-    doc.text(
-      "DOCID:" + docHash + " VER:" + profile.producer + " TS:" + generationDate.toISOString() + " ADDR:" + addrHash,
-      10, 787, { width: 592, align: "center" }
-    );
-
-    // ── Layer 5: Secondary integrity hash (includes employer address) ──
-    var checkHash = crypto.createHash("md5")
-      .update((params.company_name || "") + "|" + (params.employee_name || "") + "|" + (params.net_pay || "") + "|" + (params.date || "") + "|" + (params.company_address || ""))
-      .digest("hex").substring(0, 12).toUpperCase();
-    doc.fontSize(0.5).fillColor("white").fillOpacity(0.005);
-    doc.text(
-      "CHK:" + checkHash + " PRF:" + profile.producer.replace(/\s/g, "_") + " LOC:" + addrHash,
-      412, 784, { width: 190, align: "right" }
-    );
-
+    drawPaystub(doc, params, tplNum, null, layoutOptions);
     doc.end();
 
     stream.on("finish", function() {
-      resolve({ path: outputPath, hash: docHash, profile: profile.producer });
+      resolve({ path: outputPath, hash: docHash, producer: DOCUMENT_METADATA.producer });
     });
     stream.on("error", function(err) {
       reject(err);
@@ -792,11 +899,19 @@ function injectSecurityCSS(html) { return html; }
 function fixFontReferences(html) { return html; }
 
 module.exports = {
+  MAILER_GUIDES,
+  FORMATS,
+  normalizeLayout,
+  STATEMENT_AREA,
+  VOUCHER_AREA,
+  fitTransform,
+  statementBottom,
   createHighResImage,
   generateSecurePDF,
-  getPayrollProfile,
+  DOCUMENT_METADATA,
+  PROVENANCE_LINE,
+  documentInfo,
   generateDocumentHash,
   injectSecurityCSS,
   fixFontReferences,
-  PAYROLL_PROFILES,
 };

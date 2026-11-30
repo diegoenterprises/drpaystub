@@ -12,17 +12,38 @@ const Success = () => {
   const [isSuccess, setIsSuccess] = useState(false);
   const [zip, setZip] = useState("");
   const [downloaded, setDownloaded] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [verifications, setVerifications] = useState([]);
   const { id } = useParams();
   let query = useQuery();
   const template = query.get("template");
+  const format = query.get("format") === "mailer" ? "mailer" : "standard";
+  const printGuides = query.get("guides") !== "0";
 
   const loadApp = async () => {
-    const { data } = await axios.post("/api/paystub/getZip", {
-      paystubId: id,
-      template,
-    });
-    setZip(data.zipSrc);
-    setIsSuccess(true);
+    try {
+      const { data } = await axios.post("/api/paystub/getZip", {
+        paystubId: id,
+        template,
+        format,
+        printGuides,
+      });
+      if (!data || !data.zipSrc) {
+        setErrorMessage(
+          (data && data.message) || "Your documents could not be prepared. Please contact support."
+        );
+        return;
+      }
+      setZip(data.zipSrc);
+      setVerifications(Array.isArray(data.verifications) ? data.verifications : []);
+      setIsSuccess(true);
+    } catch (err) {
+      const data = err && err.response && err.response.data;
+      setErrorMessage(
+        (data && data.message) ||
+          "Your documents could not be prepared. If you were charged, please contact support."
+      );
+    }
   };
 
   useEffect(() => {
@@ -75,8 +96,18 @@ const Success = () => {
       )}
 
       <div className={`success-card ${isSuccess ? "success-card--ready" : ""}`}>
+        {/* Could not release the documents */}
+        {!isSuccess && errorMessage && (
+          <div className="success-loading">
+            <h3 className="success-title success-title--loading">
+              We could not prepare your documents
+            </h3>
+            <p className="success-subtitle">{errorMessage}</p>
+          </div>
+        )}
+
         {/* Loading State */}
-        {!isSuccess && (
+        {!isSuccess && !errorMessage && (
           <div className="success-loading">
             <div className="success-spinner">
               <svg viewBox="0 0 50 50" className="success-spinner-svg">
@@ -88,7 +119,7 @@ const Success = () => {
             </h3>
             <div className="success-shimmer-bar" />
             <p className="success-subtitle">
-              Applying security layers &amp; formatting&hellip;
+              Calculating taxes &amp; formatting&hellip;
             </p>
           </div>
         )}
@@ -120,7 +151,7 @@ const Success = () => {
                   <i className="fa fa-shield"></i>
                 </span>
                 <span className="success-info-text">
-                  Snappt-compliant security embedded
+                  Password-protected PDF
                 </span>
               </div>
             </div>
@@ -136,6 +167,18 @@ const Success = () => {
                 {downloaded ? "Downloaded" : "Download Pay Stubs"}
               </span>
             </button>
+
+            {verifications.length > 0 && (
+              <div className="success-verify">
+                <p className="success-verify-title">Verification codes</p>
+                {verifications.map((v) => (
+                  <a key={v.code} className="success-verify-row" href={`/verify/${v.code}`} target="_blank" rel="noopener noreferrer">
+                    <span>Paid {v.payDate}</span>
+                    <code>{v.code.replace(/(.{4})(?=.)/g, "$1-")}</code>
+                  </a>
+                ))}
+              </div>
+            )}
 
             {downloaded && (
               <p className="success-downloaded-hint">

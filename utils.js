@@ -1,20 +1,8 @@
-const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
 const PDFDocument = require('pdfkit');
 const stat = require('fs').statSync;
 const AdmZip = require('adm-zip');
-
-const storage = multer.diskStorage({
-    destination: function (req, file, cb) {
-        cb(null, 'public');
-    },
-    filename: function (req, file, cb) {
-        cb(null, file.originalname);
-    },
-});
-
-const upload = multer({ storage });
 
 function zipFiles({ zipFileName, pathNames }) {
     return new Promise((res, rej) => {
@@ -70,7 +58,6 @@ const saveW2 = ({ base64, checkoutId }) => {
 };
 
 module.exports = {
-    upload,
     saveW2,
     zipFiles,
 };

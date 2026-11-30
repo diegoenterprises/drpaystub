@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import { Elements, PaymentElement, useStripe, useElements } from "@stripe/react-stripe-js";
 import { loadStripe } from "@stripe/stripe-js";
 import { axios } from "../../../HelperFunctions/axios";
+import { Status } from "../../surface/Panel";
+import { IconAlert } from "../../surface/Icons";
 
 const { REACT_APP_MODE, REACT_APP_STRIPE_LIVE_KEY, REACT_APP_STRIPE_TEST_KEY } = process.env;
 
@@ -103,87 +105,98 @@ const Step4ReviewPay = ({ data, formData, goToStep }) => {
   const [isFree, setIsFree] = useState(false);
   const [previewFile, setPreviewFile] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(true);
-
-  const handleCoupon = () => {
-    if (coupon === "DIEGOX1911") {
-      setIsFree(true);
-      handlePaymentSuccess(null);
-    } else {
-      setCoupon("");
-      setCouponError(true);
-      setTimeout(() => setCouponError(false), 3000);
-    }
-  };
+  const [w2Id, setW2Id] = useState(null);
+  const [problems, setProblems] = useState([]);
+  const [warnings, setWarnings] = useState([]);
 
   const getBaseUrl = () => {
     if (process.env.REACT_APP_MODE === "live") return process.env.REACT_APP_FRONTEND_URL_LIVE;
     return process.env.REACT_APP_BACKEND_URL_LOCAL;
   };
+  const authHeaders = () => {
+    const token = localStorage.getItem("tokens");
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  };
 
   useEffect(() => {
-    fetchPaymentIntent();
     fetchPreview();
   }, []);
 
+  // The server checks the W-2, stores it, and returns a watermarked preview.
   const fetchPreview = async () => {
     setPreviewLoading(true);
+    setProblems([]);
     try {
-      const { data: resp } = await axios.post(`${getBaseUrl()}api/w2-wizard/preview`, formData);
+      const { data: resp } = await axios.post(`${getBaseUrl()}api/w2-wizard/preview`, { ...formData, w2Id }, { headers: authHeaders() });
       if (resp.success && resp.previewFile) {
         setPreviewFile(resp.previewFile);
+        setW2Id(resp.w2Id);
+        setWarnings(resp.warnings || []);
+        fetchPaymentIntent(resp.w2Id);
       }
     } catch (err) {
-      console.error("[W2Wizard] Preview error:", err);
+      const body = err && err.response && err.response.data;
+      setProblems((body && body.errors) || [(body && body.message) || "The W-2 preview could not be prepared."]);
+      setWarnings((body && body.warnings) || []);
     } finally {
       setPreviewLoading(false);
     }
   };
 
-  const fetchPaymentIntent = async () => {
+  const fetchPaymentIntent = async (id) => {
     try {
-      let url = process.env.REACT_APP_BACKEND_URL_LOCAL;
-      if (process.env.REACT_APP_MODE === "live") {
-        url = process.env.REACT_APP_FRONTEND_URL_LIVE;
+      const { data: resp } = await axios.get(`${getBaseUrl()}api/w2-wizard/payment-intent?w2Id=${encodeURIComponent(id)}`);
+      if (resp.free) {
+        setIsFree(true);
+        handlePaymentSuccess(id);
+      } else {
+        setClientSecret(resp.secret);
       }
-      const { data: resp } = await axios.get(`${url}api/w2-wizard/payment-intent`);
-      setClientSecret(resp.secret);
     } catch (err) {
       console.error("[W2Wizard] Payment intent error:", err);
       setError("Failed to initialize payment. Please try again.");
     }
   };
 
-  const handlePaymentSuccess = async (paymentIntent) => {
+  // Promo codes are checked by the server, never in the browser.
+  const handleCoupon = async () => {
+    try {
+      const { data: resp } = await axios.post(`${getBaseUrl()}api/w2-wizard/redeem-coupon`, { w2Id, code: coupon.trim() });
+      if (resp && resp.free) {
+        setIsFree(true);
+        handlePaymentSuccess(w2Id);
+        return;
+      }
+    } catch (err) {
+      // fall through to the invalid-code message
+    }
+    setCoupon("");
+    setCouponError(true);
+    setTimeout(() => setCouponError(false), 3000);
+  };
+
+  const handlePaymentSuccess = async (idOrIntent) => {
+    const id = typeof idOrIntent === "string" ? idOrIntent : w2Id;
     setPaymentComplete(true);
     setGenerating(true);
     setError(null);
-
     try {
-      const url = getBaseUrl();
-      const token = localStorage.getItem("tokens");
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const { data: resp } = await axios.post(`${url}api/w2-wizard/generate`, formData, { headers });
+      const { data: resp } = await axios.post(`${getBaseUrl()}api/w2-wizard/generate`, { w2Id: id }, { headers: authHeaders() });
       if (resp.success) {
         setZipFile(resp.zipFile);
       } else {
-        setError("PDF creation failed. Please contact support.");
+        setError(resp.message || "PDF creation failed. Please contact support.");
       }
     } catch (err) {
-      console.error("[W2Wizard] Generate error:", err);
-      setError("PDF creation failed. Please contact support.");
+      const body = err && err.response && err.response.data;
+      setError((body && body.message) || "PDF creation failed. Please contact support.");
     } finally {
       setGenerating(false);
     }
   };
 
   const handleDownload = () => {
-    let link =
-      REACT_APP_MODE === "development" || REACT_APP_MODE === "developement"
-        ? "http://localhost:5000/"
-        : "https://www.drpaystub.net/";
-    // zipFile is like "public/W2_...zip", strip the "public/" prefix
-    const cleanPath = zipFile.replace(/^public\//, "");
-    window.open(link + cleanPath);
+    window.open(`${getBaseUrl()}${zipFile}`);
   };
 
   const d = formData;
@@ -200,8 +213,30 @@ const Step4ReviewPay = ({ data, formData, goToStep }) => {
         </h3>
         <p className="w2-box-hint" style={{ marginBottom: 16 }}>
           Review your W-2 preview below. All watermarks will be removed from your final document.
-          All 6 copies of the official IRS W-2 form will be prepared after payment.
+          All copies of the IRS 2026 Form W-2 are prepared after payment. Copy A printed from
+          this file is for information only: file Copy A with the SSA electronically (Business
+          Services Online) or on the official scannable form.
         </p>
+
+        {problems.length > 0 && (
+          <div role="alert" style={{ marginBottom: 20, padding: 16, borderRadius: 12, border: "1.5px solid var(--color-error, #ff5252)" }}>
+            <p style={{ fontWeight: 700, margin: "0 0 8px" }}>Fix these entries before the W-2 can be prepared:</p>
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14 }}>
+              {problems.map((p, i) => <li key={i}>{p}</li>)}
+            </ul>
+            <button type="button" className="btn btn-outline-primary mt-3" onClick={() => goToStep && goToStep(3)}>
+              Back to wages
+            </button>
+          </div>
+        )}
+        {warnings.length > 0 && (
+          <div style={{ marginBottom: 20, padding: 16, borderRadius: 12, border: "1.5px solid var(--color-warning, #f5a524)" }}>
+            <p style={{ fontWeight: 700, margin: "0 0 8px" }}>Check these amounts:</p>
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14 }}>
+              {warnings.map((w, i) => <li key={i}>{w}</li>)}
+            </ul>
+          </div>
+        )}
 
         {/* ── Watermarked W-2 Preview ── */}
         <div style={{
@@ -232,7 +267,7 @@ const Step4ReviewPay = ({ data, formData, goToStep }) => {
           ) : (
             <div style={{ padding: 32, textAlign: "center", color: "var(--color-text-secondary, #94a3b8)" }}>
               <i className="fa fa-file-pdf-o" style={{ fontSize: 32, marginBottom: 12, display: "block" }}></i>
-              <p style={{ margin: 0, fontSize: 14 }}>Preview unavailable. Your W-2 will still be created correctly after payment.</p>
+              <p style={{ margin: 0, fontSize: 14 }}>No preview yet. Fix the entries above, then return to this step.</p>
             </div>
           )}
         </div>
@@ -290,7 +325,8 @@ const Step4ReviewPay = ({ data, formData, goToStep }) => {
             {d.box12cCode && <ReviewRow label={`Box 12c — ${d.box12cCode}`} value={d.box12cAmount} />}
             {d.box12dCode && <ReviewRow label={`Box 12d — ${d.box12dCode}`} value={d.box12dAmount} />}
             {checks.length > 0 && <ReviewRow label="Box 13" value={checks.join(", ")} />}
-            <ReviewRow label="Box 14 — Other" value={[d.box14Line1, d.box14Line2, d.box14Line3].filter(Boolean).join("; ")} />
+            <ReviewRow label="Box 14a — Other" value={[d.box14Line1, d.box14Line2, d.box14Line3].filter(Boolean).join("; ")} />
+            <ReviewRow label="Box 14b — Tipped occupation code(s)" value={[d.box14bCode1, d.box14bCode2].filter(Boolean).join(", ")} />
           </tbody>
         </table>
 
@@ -324,73 +360,27 @@ const Step4ReviewPay = ({ data, formData, goToStep }) => {
         {/* ── Payment / Download Section ── */}
         <div style={{ marginTop: 32, textAlign: "center" }}>
           {paymentComplete && zipFile ? (
-            <div>
-              <div style={{
-                width: 64, height: 64, borderRadius: "50%",
-                background: "linear-gradient(135deg, #10b981, #059669)",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                margin: "0 auto 16px",
-                boxShadow: "0 4px 16px rgba(16,185,129,0.3)",
-              }}>
-                <i className="fa fa-check" style={{ fontSize: 28, color: "#fff" }}></i>
+            <div className="w2-done">
+              <div className="sx-hero" style={{ alignItems: "center", textAlign: "center" }}>
+                <span className="sx-tag is-ok">Ready</span>
+                <span className="sx-hero-num is-grad" style={{ fontSize: 40 }}>Form W-2 · 2026</span>
+                <span className="sx-hero-cap">Copies 1, B, C, 2 and D. Copy A is included for your records.</span>
               </div>
-              <h4 style={{ fontWeight: 700, marginBottom: 8, color: "var(--color-text-primary)" }}>
-                W-2 Created Successfully!
-              </h4>
-              <p style={{ fontSize: 14, color: "var(--color-text-secondary)", marginBottom: 20 }}>
-                Your official IRS W-2 form with all 6 copies is ready for download.
-              </p>
-              <button className="btn btn-secondary" onClick={handleDownload}>
-                <i className="fa fa-download" style={{ marginRight: 8 }}></i>
-                Download W-2 (ZIP)
+              <button type="button" className="sx-btn is-primary" onClick={handleDownload} style={{ marginTop: 18 }}>
+                <span className="sx-btn-text"><i className="fa fa-download" style={{ marginRight: 8 }}></i>Download W-2 (ZIP)</span>
               </button>
-
-              {/* ─── E-File CTA ─── */}
-              <div style={{
-                marginTop: 28, padding: "20px 24px", borderRadius: 16,
-                background: "linear-gradient(135deg, rgba(245,158,11,0.08), rgba(217,119,6,0.12))",
-                border: "1px solid rgba(245,158,11,0.25)",
-                textAlign: "left",
-              }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-                  <i className="fa fa-bolt" style={{ color: "#f59e0b", fontSize: 18 }}></i>
-                  <strong style={{ fontSize: 15, color: "var(--color-text-primary)" }}>
-                    Ready to E-File with the SSA?
-                  </strong>
-                </div>
-                <p style={{ fontSize: 13, color: "var(--color-text-secondary)", margin: "0 0 14px", lineHeight: 1.6 }}>
-                  You can electronically file this W-2 directly with the Social Security Administration — <strong>completely free</strong>.
-                  Go to your <strong>Dashboard → My W-2s</strong> to download the SSA-ready e-file and submit it through the SSA's Business Services Online portal.
-                </p>
-                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                  <a
-                    href="/dashboard/w2s"
-                    style={{
-                      display: "inline-flex", alignItems: "center", gap: 6,
-                      padding: "10px 20px", borderRadius: 12, fontSize: 13, fontWeight: 600,
-                      background: "linear-gradient(135deg, #f59e0b, #d97706)",
-                      color: "#fff", textDecoration: "none",
-                      transition: "transform 0.15s ease",
-                    }}
-                  >
-                    <i className="fa fa-bolt"></i> Go to My W-2s
-                  </a>
-                  <a
-                    href="https://www.ssa.gov/bso/bsowelcome.htm"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{
-                      display: "inline-flex", alignItems: "center", gap: 6,
-                      padding: "10px 20px", borderRadius: 12, fontSize: 13, fontWeight: 600,
-                      background: "transparent",
-                      border: "1px solid rgba(245,158,11,0.4)",
-                      color: "#f59e0b", textDecoration: "none",
-                      transition: "transform 0.15s ease",
-                    }}
-                  >
-                    <i className="fa fa-external-link"></i> Open SSA BSO Portal
-                  </a>
-                </div>
+              <div style={{ marginTop: 24, textAlign: "left" }}>
+                <Status tone="warn" icon={<IconAlert />} title="Copy A is not for filing">
+                  Send Copy A to the SSA electronically: download the e-file in My W-2s and upload it at SSA Business Services Online. The Copy A in this file is for your records.
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 12 }}>
+                    <a className="sx-btn" href="https://www.ssa.gov/bso/bsowelcome.htm" target="_blank" rel="noopener noreferrer">
+                      <span className="sx-btn-text">Open SSA Business Services Online</span>
+                    </a>
+                    <a className="sx-btn is-quiet" href="/dashboard/w2s">
+                      <span className="sx-btn-text">E-file in My W-2s</span>
+                    </a>
+                  </div>
+                </Status>
               </div>
             </div>
           ) : paymentComplete && generating ? (
@@ -409,13 +399,13 @@ const Step4ReviewPay = ({ data, formData, goToStep }) => {
                 <div className="gen-progress">
                   <div className="gen-progress-bar"></div>
                 </div>
-                <p className="gen-subtitle">Filling all 6 copies of the official IRS form</p>
+                <p className="gen-subtitle">Filling every copy of the IRS 2026 Form W-2</p>
               </div>
             </div>
           ) : error ? (
             <div>
               <p style={{ color: "var(--color-error)", fontWeight: 600 }}>{error}</p>
-              <button className="btn btn-secondary" onClick={fetchPaymentIntent} style={{ marginTop: 12 }}>
+              <button className="btn btn-secondary" onClick={() => (w2Id ? fetchPaymentIntent(w2Id) : fetchPreview())} style={{ marginTop: 12 }}>
                 Try Again
               </button>
             </div>
@@ -493,7 +483,7 @@ const Step4ReviewPay = ({ data, formData, goToStep }) => {
                   fontSize: 12, color: "var(--color-text-tertiary)",
                 }}>
                   <i className="fa fa-lock" style={{ marginRight: 4 }}></i>
-                  Secured by Stripe &middot; All 6 W-2 copies included
+                  Secured by Stripe &middot; All W-2 copies included
                 </p>
               </div>
             </div>

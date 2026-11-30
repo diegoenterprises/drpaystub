@@ -12,10 +12,15 @@ const W2RecordSchema = new mongoose.Schema(
     box1: String,
     box2: String,
     state1: String,
-    pdfFile: String,
-    zipFile: String,
+    pdfFile: { type: String, index: true },
+    zipFile: { type: String, index: true },
     filename: String,
-    paymentStatus: { type: String, enum: ["success", "pending"], default: "success" },
+    paymentStatus: { type: String, enum: ["draft", "success", "pending"], default: "draft" },
+    paymentIntentId: String,
+    paidVia: String,
+    freeAccess: { type: mongoose.Schema.Types.Mixed, default: null },
+    // Random file names in storage/w2 (never in the public folder).
+    previewFile: { type: String, index: true },
     // Full form data for EFW2 e-file generation
     formData: { type: mongoose.Schema.Types.Mixed, default: null },
   },

@@ -1,0 +1,749 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Saurellius surface system ("sx-").
+//
+// Rules (shared with the EusoTrip design language):
+//  - Every section sits in a panel: white interior in light mode, the control
+//    face in dark mode; a gradient rim with thick top and bottom lines that
+//    follow the rounded corners; a soft bloom beneath.
+//  - Panel header: section icon, gradient caps label, state tag on the right.
+//  - Large readable type. The number that matters leads, drawn into the hero.
+//  - Buttons are rounded rectangles: plain interior, one gradient outline.
+//    No filled gradient buttons, no double borders.
+//  - Toggle: rounded-rect track, white rounded-square thumb, gradient when on.
+//  - No stat-tile rows. No left-edge colour rails on cards.
+// ─────────────────────────────────────────────────────────────────────────────
+
+:root {
+  --sx-grad: linear-gradient(135deg, #1473ff 0%, #6a4bff 52%, #be01ff 100%);
+  --sx-grad-soft: linear-gradient(135deg, rgba(20, 115, 255, 0.10), rgba(190, 1, 255, 0.08));
+  --sx-face: #ffffff;
+  --sx-ink: #0f172a;
+  --sx-ink-2: #475569;
+  --sx-ink-3: #94a3b8;
+  --sx-line: rgba(15, 23, 42, 0.08);
+  --sx-paper: #ffffff;
+  --sx-paper-ink: #111827;
+  --sx-ok: #0f9f6e;
+  --sx-warn: #c77700;
+  --sx-bad: #d92d4a;
+  --sx-bloom: 0 18px 40px -24px rgba(20, 115, 255, 0.45), 0 10px 30px -22px rgba(190, 1, 255, 0.35);
+}
+[data-theme="dark"] {
+  --sx-grad: linear-gradient(135deg, #5b9dff 0%, #8b74ff 52%, #d46dff 100%);
+  --sx-grad-soft: linear-gradient(135deg, rgba(91, 157, 255, 0.14), rgba(212, 109, 255, 0.10));
+  --sx-face: #141824;
+  --sx-ink: #f1f5f9;
+  --sx-ink-2: #cbd5e1;
+  --sx-ink-3: #7c8aa3;
+  --sx-line: rgba(255, 255, 255, 0.08);
+  --sx-bloom: 0 18px 44px -26px rgba(91, 157, 255, 0.55), 0 10px 30px -22px rgba(212, 109, 255, 0.4);
+}
+
+// ── Panel ───────────────────────────────────────────────────────────────────
+.sx-panel {
+  position: relative;
+  border-radius: 22px;
+  border: 1.5px solid transparent;
+  border-top-width: 4px;
+  border-bottom-width: 4px;
+  background:
+    linear-gradient(var(--sx-face), var(--sx-face)) padding-box,
+    var(--sx-grad) border-box;
+  box-shadow: var(--sx-bloom);
+  padding: 22px 24px 24px;
+  color: var(--sx-ink);
+  text-align: left;
+}
+[data-theme="dark"] .sx-panel {
+  // Spectral face: faint blue and pink washes on the dark control face.
+  background:
+    radial-gradient(120% 80% at 0% 0%, rgba(91, 157, 255, 0.10), transparent 55%) padding-box,
+    radial-gradient(120% 80% at 100% 100%, rgba(212, 109, 255, 0.09), transparent 55%) padding-box,
+    linear-gradient(var(--sx-face), var(--sx-face)) padding-box,
+    var(--sx-grad) border-box;
+}
+.sx-panel + .sx-panel { margin-top: 20px; }
+
+.sx-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.sx-head-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sx-grad-soft);
+  color: #1473ff;
+  flex: none;
+  svg { width: 20px; height: 20px; }
+}
+[data-theme="dark"] .sx-head-icon { color: #8fb8ff; }
+.sx-label {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  background: var(--sx-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.sx-head-title {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--sx-ink);
+  line-height: 1.2;
+}
+.sx-head .sx-tag { margin-left: auto; }
+
+// ── State tag ───────────────────────────────────────────────────────────────
+.sx-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 1.5px solid currentColor;
+  white-space: nowrap;
+  &::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: currentColor; }
+  &.is-ok { color: var(--sx-ok); }
+  &.is-warn { color: var(--sx-warn); }
+  &.is-bad { color: var(--sx-bad); }
+  &.is-info { color: #1473ff; }
+  &.is-muted { color: var(--sx-ink-3); }
+}
+
+// ── Hero number ─────────────────────────────────────────────────────────────
+.sx-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sx-hero-num {
+  font-size: 44px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: var(--sx-ink);
+  font-variant-numeric: tabular-nums;
+}
+.sx-hero-num.is-grad {
+  background: var(--sx-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.sx-hero-cap { font-size: 14px; font-weight: 600; color: var(--sx-ink-2); }
+
+// ── Buttons: one gradient outline, plain interior ───────────────────────────
+.sx-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: 12px;
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(var(--sx-face), var(--sx-face)) padding-box,
+    var(--sx-grad) border-box;
+  color: var(--sx-ink);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.2s ease;
+  text-decoration: none;
+  &:hover { transform: translateY(-1px); box-shadow: var(--sx-bloom); color: var(--sx-ink); text-decoration: none; }
+  &:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(20, 115, 255, 0.25); }
+  &:disabled, &.is-disabled {
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+    background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, linear-gradient(var(--sx-line), var(--sx-line)) border-box;
+    border-color: var(--sx-ink-3);
+    color: var(--sx-ink-3);
+  }
+  &.is-primary { font-weight: 800; }
+  &.is-primary .sx-btn-text {
+    background: var(--sx-grad);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  &.is-quiet {
+    background: transparent;
+    border-color: var(--sx-line);
+    color: var(--sx-ink-2);
+  }
+  svg { width: 18px; height: 18px; }
+}
+
+// ── Choice cards (radio-like) ───────────────────────────────────────────────
+.sx-choices { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.sx-choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1.5px solid var(--sx-line);
+  background: var(--sx-face);
+  color: var(--sx-ink);
+  cursor: pointer;
+  transition: box-shadow 0.2s ease, transform 0.12s ease;
+  &:hover { transform: translateY(-1px); }
+  &.is-selected {
+    border-color: transparent;
+    background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, var(--sx-grad) border-box;
+    box-shadow: var(--sx-bloom);
+  }
+  .sx-choice-title { font-size: 16px; font-weight: 800; }
+  .sx-choice-text { font-size: 13.5px; color: var(--sx-ink-2); line-height: 1.45; }
+  .sx-choice-mark {
+    position: absolute; top: 14px; right: 14px;
+    width: 22px; height: 22px; border-radius: 7px;
+    border: 1.5px solid var(--sx-line);
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  &.is-selected .sx-choice-mark { border: none; background: var(--sx-grad); color: #fff; }
+}
+
+// ── Toggle (approved shape) ─────────────────────────────────────────────────
+.sx-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  user-select: none;
+  input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .sx-toggle-track {
+    position: relative;
+    width: 50px;
+    height: 30px;
+    border-radius: 9px;
+    border: 1.5px solid var(--sx-line);
+    background: var(--sx-face);
+    transition: background 0.2s ease;
+    flex: none;
+  }
+  .sx-toggle-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 21px;
+    height: 21px;
+    border-radius: 6px;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.3);
+    transition: transform 0.2s ease;
+  }
+  input:checked + .sx-toggle-track { background: var(--sx-grad); border-color: transparent; }
+  input:checked + .sx-toggle-track .sx-toggle-thumb { transform: translateX(20px); }
+  input:focus-visible + .sx-toggle-track { box-shadow: 0 0 0 3px rgba(20, 115, 255, 0.25); }
+  .sx-toggle-label { font-size: 15px; font-weight: 600; color: var(--sx-ink); }
+  .sx-toggle-hint { display: block; font-size: 13px; font-weight: 500; color: var(--sx-ink-2); }
+}
+
+// ── Status box (single colour, crowned) ─────────────────────────────────────
+.sx-status {
+  display: flex;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1.5px solid currentColor;
+  border-top-width: 3.5px;
+  border-bottom-width: 3.5px;
+  background: var(--sx-face);
+  .sx-status-title { font-weight: 800; font-size: 15px; }
+  .sx-status-body { color: var(--sx-ink); font-size: 14px; margin-top: 2px; }
+  ul { margin: 6px 0 0; padding-left: 18px; color: var(--sx-ink); font-size: 14px; }
+  svg { width: 20px; height: 20px; flex: none; margin-top: 1px; }
+  &.is-bad { color: var(--sx-bad); }
+  &.is-warn { color: var(--sx-warn); }
+  &.is-ok { color: var(--sx-ok); }
+  &.is-info { color: #1473ff; }
+}
+
+// ── Key / value rows ────────────────────────────────────────────────────────
+.sx-rows { display: grid; gap: 0; }
+.sx-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--sx-line);
+  font-size: 15px;
+  &:last-child { border-bottom: none; }
+  .sx-row-k { color: var(--sx-ink-2); }
+  .sx-row-v { color: var(--sx-ink); font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+}
+
+// ── Inputs inside panels ────────────────────────────────────────────────────
+.sx-panel {
+  label, .label-input { font-size: 14px; font-weight: 700; color: var(--sx-ink); }
+  .form-control {
+    min-height: 48px;
+    border-radius: 12px;
+    border: 1.5px solid var(--sx-line);
+    background: var(--sx-face);
+    color: var(--sx-ink);
+    font-size: 16px;
+    padding: 10px 14px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    &:focus {
+      border-color: transparent;
+      background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, var(--sx-grad) border-box;
+      box-shadow: 0 0 0 3px rgba(20, 115, 255, 0.12);
+    }
+    &.is-invalid { border-color: var(--sx-bad); }
+  }
+  textarea.form-control { min-height: 84px; }
+  .text-muted { color: var(--sx-ink-3) !important; font-weight: 500; }
+  .text-danger, small.text-danger { color: var(--sx-bad) !important; font-weight: 600; }
+}
+
+// ── Two-column step layout: form on the left, the subject drawing on the right ─
+.sx-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 24px;
+  align-items: start;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+.sx-step-aside { position: sticky; top: 96px; }
+@media (max-width: 991px) {
+  .sx-step { grid-template-columns: 1fr; }
+  .sx-step-aside { position: static; order: -1; }
+}
+
+// ── Paper drawings (the step subjects) ──────────────────────────────────────
+.sx-paper {
+  background: var(--sx-paper);
+  color: var(--sx-paper-ink);
+  border-radius: 6px;
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), 0 14px 30px -18px rgba(15, 23, 42, 0.45);
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  overflow: hidden;
+}
+.sx-placeholder { color: #b6bfcc; }
+.sx-caption { font-size: 13px; color: var(--sx-ink-2); margin-top: 12px; }
+
+// ── Wizard frame ────────────────────────────────────────────────────────────
+.sx-wizard {
+  max-width: 1160px;
+  margin: 96px auto 80px !important;
+  padding: 0 20px !important;
+}
+.sx-wizard-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  max-width: 1120px;
+  margin: 0 auto 22px;
+}
+.sx-wizard-title {
+  font-size: 40px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--sx-ink);
+  margin: 4px 0 0;
+}
+.sx-stepper {
+  display: flex;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex-wrap: wrap;
+}
+.sx-stepper-item button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 14px 0 6px;
+  border-radius: 12px;
+  border: 1.5px solid var(--sx-line);
+  background: var(--sx-face);
+  color: var(--sx-ink-2);
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+  &:disabled { cursor: default; opacity: 0.6; }
+}
+.sx-stepper-num {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sx-grad-soft);
+  color: var(--sx-ink);
+  font-weight: 800;
+}
+.sx-stepper-item.is-current button {
+  border-color: transparent;
+  background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, var(--sx-grad) border-box;
+  color: var(--sx-ink);
+  box-shadow: var(--sx-bloom);
+}
+.sx-stepper-item.is-current .sx-stepper-num,
+.sx-stepper-item.is-done .sx-stepper-num { background: var(--sx-grad); color: #fff; }
+.sx-wizard-back { max-width: 1120px; margin: 0 auto 14px; .sx-btn { min-height: 40px; font-size: 14px; } }
+.sx-wizard-body { animation: sx-rise 0.35s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes sx-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .sx-wizard-body { animation: none; } }
+
+.sx-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 22px;
+  .sx-btn { min-width: 240px; }
+}
+@media (max-width: 575px) {
+  .sx-wizard-title { font-size: 30px; }
+  .sx-nav .sx-btn { width: 100%; min-width: 0; }
+  .sx-stepper-label { display: none; }
+}
+
+// Old wizard card styles do not apply inside the new layout.
+.sx-wizard {
+  .formStep, .formStep:hover { width: auto; max-width: none; background: none; border: none; box-shadow: none; padding: 0; display: block; animation: none; }
+  .sx-panel .form-group { margin-bottom: 18px; }
+  .sx-panel h2, .sx-panel hr { display: none; }
+}
+
+// Step 4 templates: a row of numbered rounded-rect buttons.
+.sx-template-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.sx-template {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  border: 1.5px solid var(--sx-line);
+  background: var(--sx-face);
+  color: var(--sx-ink-2);
+  font-weight: 800;
+  font-size: 15px;
+  cursor: pointer;
+  &:disabled { opacity: 0.4; cursor: wait; }
+  &.is-selected {
+    border-color: transparent;
+    background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, var(--sx-grad) border-box;
+    color: var(--sx-ink);
+    box-shadow: var(--sx-bloom);
+  }
+}
+.sx-step4 .carousel .control-dots { position: static; margin: 8px 0 0; }
+.sx-step4 .carousel .control-dots .dot { background: var(--sx-ink-3); box-shadow: none; }
+.sx-step4 .checkout-container { margin: 0; }
+
+// ── Wizard polish ───────────────────────────────────────────────────────────
+.sx-wizard .sx-step > div > .sx-panel,
+.sx-wizard .sx-step > div > form > .sx-panel { margin-bottom: 20px; }
+.sx-wizard .sx-panel + .sx-panel { margin-top: 0; }
+
+// Fields sit two to a row on wide screens; the first field of a panel and
+// anything that needs the width span both columns.
+@media (min-width: 768px) {
+  .sx-wizard .sx-panel:not(.sx-panel-single) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 18px;
+    align-content: start;
+    > * { grid-column: 1 / -1; }
+    > .form-group { grid-column: auto; }
+    > .sx-head + .form-group,
+    > .form-group.sx-wide,
+    > .row,
+    > .mb-3 { grid-column: 1 / -1; }
+  }
+}
+
+// Bootstrap buttons used inside the steps follow the outline rule.
+.sx-wizard.PayStubForm .btn-secondary,
+.sx-wizard.PayStubForm .btn-primary,
+.sx-wizard .btn-secondary,
+.sx-wizard .btn-primary {
+  background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, var(--sx-grad) border-box !important;
+  border: 1.5px solid transparent !important;
+  color: var(--sx-ink) !important;
+  border-radius: 12px !important;
+  font-weight: 700 !important;
+  box-shadow: none !important;
+}
+.sx-wizard .btn-secondary:hover, .sx-wizard .btn-primary:hover { box-shadow: var(--sx-bloom) !important; }
+
+// Inputs: same face everywhere in the wizard.
+.sx-wizard.PayStubForm .sx-panel .form-control,
+.sx-wizard .sx-panel .form-control {
+  border: 1.5px solid var(--sx-line) !important;
+  border-radius: 12px !important;
+  min-height: 48px;
+  font-size: 16px;
+  background-color: var(--sx-face) !important;
+  color: var(--sx-ink) !important;
+  box-shadow: none !important;
+}
+.sx-wizard .sx-panel .form-control:focus { border-color: #1473ff !important; box-shadow: 0 0 0 3px rgba(20, 115, 255, 0.14) !important; }
+
+// File input as a drop target.
+.sx-wizard input[type="file"] {
+  width: 100%;
+  padding: 18px;
+  border-radius: 14px;
+  border: 2px dashed var(--sx-line);
+  background: var(--sx-face);
+  color: var(--sx-ink-2);
+  font-size: 14px;
+  cursor: pointer;
+}
+.sx-wizard input[type="file"]::file-selector-button {
+  margin-right: 14px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1.5px solid #1473ff;
+  background: var(--sx-face);
+  color: var(--sx-ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+// Repeating rows (check numbers, additions) without box-in-box borders.
+.sx-wizard .group-border {
+  border: none !important;
+  border-top: 1px solid var(--sx-line) !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+  padding: 12px 0 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+}
+.sx-wizard .addPayDate { color: #1473ff; font-weight: 700; cursor: pointer; }
+.sx-wizard .paydate-label { font-size: 12.5px; color: var(--sx-ink-2); font-weight: 600; }
+
+// Step 4: the aside holds the preview and checkout, so it is wider.
+.sx-step4 .sx-step { grid-template-columns: minmax(0, 1fr) 460px; }
+.sx-step4 .sx-step-aside { position: static; }
+@media (max-width: 1100px) { .sx-step4 .sx-step { grid-template-columns: 1fr; } }
+.sx-step4 .checkout-container {
+  display: block !important;
+  grid-template-columns: 1fr !important;
+  width: 100% !important;
+  max-width: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+  border: none !important;
+  background: none !important;
+}
+.sx-step4 .checkout-summary, .sx-step4 .checkout-payment {
+  border: 1px solid var(--sx-line) !important;
+  box-shadow: none !important;
+  margin: 0 0 14px !important;
+  width: 100% !important;
+  max-width: none !important;
+}
+
+// Pay-period rows: date, pay date and remove on one line.
+.sx-wizard .sx-panel-single .react-datepicker-wrapper { max-width: 260px; }
+
+// ── Dashboard ───────────────────────────────────────────────────────────────
+.dx-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
+.dx-title { font-size: 36px; font-weight: 800; letter-spacing: -0.02em; margin: 4px 0 0; color: var(--sx-ink); }
+.dx-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.dx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.dx-grid .sx-panel + .sx-panel { margin-top: 0; }
+.dx-hero { grid-column: 1 / -1; }
+@media (max-width: 991px) { .dx-grid { grid-template-columns: 1fr; } }
+.dx-hero-body { display: grid; grid-template-columns: 260px 1fr; gap: 28px; align-items: center; }
+@media (max-width: 767px) { .dx-hero-body { grid-template-columns: 1fr; } .dx-stack { margin: 0 auto; } }
+.dx-hero-text { display: flex; flex-direction: column; gap: 6px; }
+.dx-hero-big { font-size: 34px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; color: var(--sx-ink); }
+.dx-hero-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.dx-stack { position: relative; width: 240px; height: 230px; }
+.dx-stack-sheet {
+  position: absolute; inset: 0; border-radius: 8px; background: #fff;
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.05), 0 16px 30px -18px rgba(15, 23, 42, 0.5);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  padding: 16px; color: #111827; overflow: hidden;
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+.dx-stack-2 { transform: rotate(-7deg) translate(-10px, 8px); opacity: 0.75; }
+.dx-stack-1 { transform: rotate(-3.5deg) translate(-4px, 4px); opacity: 0.9; }
+.dx-sheet-top { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; b { font-style: italic; font-size: 13px; } span { font-weight: 800; } }
+.dx-sheet-name { font-weight: 800; font-size: 15px; margin-top: 18px; }
+.dx-sheet-lines { display: grid; gap: 7px; margin-top: 14px; span { height: 8px; border-radius: 3px; background: #dfe4f2; } span:nth-child(2) { width: 80%; } span:nth-child(3) { width: 60%; } }
+.dx-sheet-check { position: absolute; left: 16px; right: 16px; bottom: 14px; border-top: 2px dashed #cbd5e1; padding-top: 10px; display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 700; color: #374151;
+  i { width: 30px; height: 30px; border-radius: 4px; background: repeating-linear-gradient(90deg, #111827 0 3px, #fff 3px 5px), #111827; } }
+.dx-list { display: grid; gap: 4px; }
+.dx-row {
+  display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 12px;
+  padding: 10px 8px; border-radius: 12px; color: var(--sx-ink); text-decoration: none;
+  &:hover { background: var(--sx-grad-soft); color: var(--sx-ink); text-decoration: none; }
+}
+.dx-row-icon { width: 40px; height: 40px; border-radius: 11px; background: var(--sx-grad-soft); display: inline-flex; align-items: center; justify-content: center; color: #1473ff; svg { width: 20px; height: 20px; } }
+.dx-row-text { display: flex; flex-direction: column; min-width: 0; b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } span { font-size: 13px; color: var(--sx-ink-2); } }
+.dx-row-go { font-size: 13px; font-weight: 800; color: #1473ff; }
+.dx-more { display: inline-block; margin-top: 8px; font-weight: 700; font-size: 14px; color: #1473ff; }
+.dx-empty { color: var(--sx-ink-2); font-size: 14.5px; line-height: 1.5; margin: 4px 0 14px; }
+.dx-progress { height: 10px; border-radius: 6px; background: var(--sx-line); overflow: hidden; span { display: block; height: 100%; background: var(--sx-grad); border-radius: 6px; } }
+.dx-checklist { list-style: none; padding: 0; margin: 14px 0 6px; display: flex; flex-wrap: wrap; gap: 8px;
+  li { font-size: 13px; font-weight: 700; padding: 6px 10px; border-radius: 9px; border: 1.5px solid var(--sx-line); color: var(--sx-ink-3); }
+  li.is-done { color: var(--sx-ok); border-color: currentColor; } }
+.dx-widgets { display: grid; gap: 20px; margin-top: 20px; }
+
+// Dashboard shell: sidebar items follow the button rule.
+.dashboard-sidebar .sidebar-nav-item.active {
+  background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, var(--sx-grad) border-box !important;
+  border: 1.5px solid transparent !important;
+  color: var(--sx-ink) !important;
+  box-shadow: var(--sx-bloom);
+}
+.dashboard-sidebar .sidebar-nav-item.active .sidebar-nav-icon { color: #1473ff !important; }
+.dashboard-sidebar .sidebar-nav-item { border-radius: 12px !important; border: 1.5px solid transparent; }
+// Older dashboard pages: their cards take the panel material.
+.dashboard-content .dash-section-card {
+  border-radius: 22px !important;
+  border: 1.5px solid transparent !important;
+  border-top-width: 4px !important;
+  border-bottom-width: 4px !important;
+  background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, var(--sx-grad) border-box !important;
+  box-shadow: var(--sx-bloom) !important;
+}
+.dashboard-content .dash-page-title { font-size: 34px; font-weight: 800; letter-spacing: -0.02em; color: var(--sx-ink); }
+.dashboard-content .btn-outline-primary, .dashboard-content .btn-primary {
+  border-radius: 12px !important;
+  border: 1.5px solid transparent !important;
+  background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, var(--sx-grad) border-box !important;
+  color: var(--sx-ink) !important;
+  font-weight: 700 !important;
+}
+
+// Checkout pay button: single gradient outline, plain interior.
+.sx-step .checkout-submit-btn,
+.checkout-submit-btn {
+  background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, var(--sx-grad) border-box !important;
+  border: 2px solid transparent !important;
+  border-radius: 14px !important;
+  color: var(--sx-ink) !important;
+  font-weight: 800 !important;
+  font-size: 17px !important;
+  box-shadow: var(--sx-bloom) !important;
+  opacity: 1 !important;
+}
+.checkout-submit-btn:disabled { color: var(--sx-ink-3) !important; box-shadow: none !important; }
+.checkout-submit-btn:not(:disabled):hover { transform: translateY(-1px); }
+
+// ── W-2 wizard: same frame and panel material as the pay stub wizard ──────────
+.W2Wizard.sx-wizard { background: transparent !important; }
+.W2Wizard .w2-frame { max-width: 1120px; margin: 0 auto; }
+.W2Wizard .w2-progress { max-width: 1120px; margin: 0 auto 22px; height: 6px; }
+.W2Wizard .w2-form-card {
+  max-width: 880px;
+  margin: 0 auto 24px !important;
+  padding: 28px 30px !important;
+  border-radius: 22px !important;
+  border: 1.5px solid transparent !important;
+  border-top-width: 4px !important;
+  border-bottom-width: 4px !important;
+  background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, var(--sx-grad) border-box !important;
+  box-shadow: var(--sx-bloom) !important;
+}
+.W2Wizard .w2-section-title {
+  font-size: 12px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.14em !important;
+  text-transform: uppercase !important;
+  background: var(--sx-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  margin: 26px 0 12px !important;
+  i { display: none; }
+}
+.W2Wizard .w2-box-label {
+  display: inline-block;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1.5px solid var(--sx-line);
+  color: var(--sx-ink-2) !important;
+  background: transparent !important;
+}
+.W2Wizard .w2-box-hint { font-size: 13.5px !important; color: var(--sx-ink-2) !important; line-height: 1.5; }
+.W2Wizard label { font-weight: 700; color: var(--sx-ink); }
+.W2Wizard .form-control, .W2Wizard select.form-control {
+  border-radius: 12px !important;
+  min-height: 46px;
+  font-size: 16px !important;
+  border: 1.5px solid var(--sx-line) !important;
+  background: var(--sx-face) !important;
+  color: var(--sx-ink) !important;
+}
+.W2Wizard .form-control:focus { border-color: #1473ff !important; box-shadow: 0 0 0 3px rgba(20, 115, 255, 0.15) !important; }
+.W2Wizard .w2-review-table {
+  border-radius: 16px !important;
+  border: 1.5px solid var(--sx-line) !important;
+  background: transparent !important;
+  td, th { color: var(--sx-ink) !important; font-size: 14.5px; }
+  td:first-child, th { color: var(--sx-ink-2) !important; font-weight: 700; }
+}
+.W2Wizard .w2-nav-buttons { display: flex; justify-content: space-between; gap: 12px; margin-top: 26px; }
+.W2Wizard .w2-nav-buttons .btn,
+.W2Wizard .w2-form-card .btn {
+  border-radius: 12px !important;
+  border: 1.5px solid transparent !important;
+  background: linear-gradient(var(--sx-face), var(--sx-face)) padding-box, var(--sx-grad) border-box !important;
+  color: var(--sx-ink) !important;
+  font-weight: 800 !important;
+  min-height: 46px;
+  padding: 10px 20px !important;
+  box-shadow: none !important;
+}
+.W2Wizard .w2-nav-buttons .btn-secondary,
+.W2Wizard .w2-form-card .btn-secondary {
+  background: transparent !important;
+  border-color: var(--sx-line) !important;
+  color: var(--sx-ink-2) !important;
+}
+
+// ── My W-2s and the SSA e-file form ───────────────────────────────────────────
+.dx-w2s { display: grid; gap: 20px; }
+.dx-w2s .sx-panel + .sx-panel { margin-top: 0; }
+.dx-w2-row { grid-template-columns: auto minmax(0, 1fr) auto !important; }
+.dx-row-main { min-width: 0; }
+.dx-row-title { font-size: 15px; font-weight: 800; color: var(--sx-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dx-row-sub { font-size: 13px; color: var(--sx-ink-2); margin-top: 2px; }
+.dx-check { display: inline-flex; align-items: center; margin: 0; cursor: pointer;
+  input { width: 20px; height: 20px; accent-color: #6a4bff; cursor: pointer; }
+  input:disabled { cursor: not-allowed; opacity: 0.4; } }
+.dx-efile-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 16px;
+  label { font-weight: 700; color: var(--sx-ink); font-size: 14px; }
+  .form-control { border-radius: 12px; min-height: 46px; } }
+.dx-errors { margin: 6px 0 0; padding-left: 18px; li { margin: 2px 0; } }
+@media (max-width: 900px) { .dx-efile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 575px) { .dx-efile-grid { grid-template-columns: 1fr; } .dx-w2-row { grid-template-columns: auto minmax(0, 1fr) !important; } .dx-w2-row .sx-btn { grid-column: 2; justify-self: start; } }

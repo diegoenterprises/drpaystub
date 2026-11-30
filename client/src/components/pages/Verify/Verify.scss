@@ -1,0 +1,67 @@
+.verify-page {
+  padding: 48px 16px 80px;
+  background: var(--color-bg, #f6f7fb);
+  min-height: 70vh;
+}
+.verify-wrap { max-width: 760px; margin: 0 auto; }
+.verify-intro {
+  margin-bottom: 22px;
+  h1 { font-size: 38px; font-weight: 800; letter-spacing: -0.02em; margin: 6px 0 6px; color: var(--sx-ink); }
+  p { font-size: 17px; color: var(--sx-ink-2); margin: 0; }
+}
+.verify-form { display: flex; gap: 12px; flex-wrap: wrap; }
+.verify-input {
+  flex: 1 1 260px;
+  font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 20px !important;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.verify-loading { margin-top: 20px; color: var(--sx-ink-2); font-weight: 600; }
+.verify-result { margin-top: 20px; }
+.verify-hero { display: flex; justify-content: space-between; gap: 16px; align-items: flex-end; flex-wrap: wrap; }
+.verify-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px dashed var(--sx-line);
+  font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--sx-ink-2);
+  svg { width: 20px; height: 20px; color: var(--sx-ok); }
+}
+.verify-statement { margin: 18px 0 0; font-size: 13.5px; color: var(--sx-ink-2); line-height: 1.5; }
+.verify-drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 26px 16px;
+  border-radius: 16px;
+  border: 2px dashed var(--sx-line);
+  cursor: pointer;
+  text-align: center;
+  color: var(--sx-ink-2);
+  transition: border-color 0.15s ease, background 0.15s ease;
+  input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  svg { width: 28px; height: 28px; color: #1473ff; }
+  &.is-dragging { border-color: #1473ff; background: var(--sx-grad-soft); }
+}
+.verify-drop-title { font-weight: 800; color: var(--sx-ink); font-size: 16px; }
+.verify-drop-text { font-size: 13px; }
+.verify-hash {
+  margin-top: 16px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--sx-ink-3);
+  code { font-size: 11.5px; word-break: break-all; color: var(--sx-ink-2); }
+}
+@media (max-width: 575px) {
+  .verify-intro h1 { font-size: 30px; }
+  .sx-hero-num { font-size: 36px; }
+}

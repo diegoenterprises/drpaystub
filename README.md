@@ -26,7 +26,7 @@
 
 **Saurellius** is a full-stack SaaS platform for generating professional payroll documents -- paystubs and W-2 forms. Built for small businesses, contractors, freelancers, and self-employed individuals who need accurate, compliant pay documentation.
 
-Every generated PDF is individually password-protected, digitally watermarked, and delivered via branded email through Azure Communication Services. W-2 forms include SSA-ready e-filing in EFW2 format.
+Every generated PDF is individually password-protected, digitally watermarked, and delivered via branded email through Azure Communication Services. Every final pay stub carries a QR code and a verification code that opens a public check at drpaystub.net/verify.
 
 ### Live Platform
 
@@ -88,16 +88,14 @@ Every generated PDF is individually password-protected, digitally watermarked, a
 - **Live PDF preview** -- watermarked preview before payment (watermarks removed on final)
 - **All W-2 boxes** -- Boxes 1-20 including state/local wages, tips, deferred comp, and Box 12/13/14
 - **Pre-fill from paystubs** -- auto-populates W-2 data from existing paystub history
-- **E-Filing (EFW2 format)** -- download SSA-ready e-file in EFW2 specification format
 - **SSA BSO portal link** -- one-click access to the Social Security Administration's free filing portal
-- **Post-payment e-file CTA** -- guides users to dashboard for e-filing after purchase
+- **SSA e-file (EFW2, TY2026)** -- My W-2s builds the wage file for BSO upload from selected paid W-2s
 
 ### Security & Compliance
 - **Password-protected PDFs** -- each stub locked with a unique password (`LASTNAME` + last 4 SSN + pay period start date `MMDDYYYY`)
-- **Digital watermarking** -- invisible security layer on every document
-- **QR code verification** -- document authenticity validation
+- **Truthful document metadata** -- every PDF names Saurellius as the software that produced it and carries a visible "Prepared with Saurellius by Dr. Paystub Corp." line; nothing is hidden in the file
+- **QR code** -- links to the employer's website when one is provided
 - **Owner-level encryption** -- separate owner password with restricted permissions
-- **Snappt-resistant** -- security features designed to pass document verification
 
 ### User Dashboard
 - **Overview** -- time-of-day greeting, stat cards (groups, pay periods, member since, profile %)
@@ -105,7 +103,7 @@ Every generated PDF is individually password-protected, digitally watermarked, a
 - **Recent paystubs feed** -- last 3 generated stubs with relative timestamps
 - **Quick actions** -- one-click access to create, view, and manage
 - **My Paystubs** -- expandable group cards with per-stub details and password reveal toggle
-- **My W-2s** -- W-2 record cards with Download, E-File, and SSA BSO portal buttons
+- **My W-2s** -- W-2 record cards with Download and SSA BSO portal buttons
 - **Security** -- password change with validation
 
 ### Admin Dashboard
@@ -320,6 +318,8 @@ LASTNAME + LAST4SSN + MMDDYYYY
 
 ## W-2 E-Filing (EFW2 Format)
 
+> **Tax year 2026 rebuild.** `services/w2/efw2.js` writes the TY2026 layout of SSA Publication 42-007 (dated 11/12/2026): RA, RE, RW, RO, RT, RU, RF, with the new Employer Signature PIN, box 14b tipped occupation codes and codes TA/TP/TT. RS/RV are not written. Users pick W-2s in My W-2s and download the file (`POST /api/w2-wizard/efile`). Layout notes: `docs/certification/efw2/`. The older notes below predate the rebuild.
+
 The platform generates SSA-compliant EFW2 files per SSA Publication No. 31-011:
 
 | Record | Purpose |
@@ -350,6 +350,8 @@ The platform is deployed on **Azure App Service** with the following infrastruct
 - **SEO:** Google Search Console, Bing Webmaster, Yandex Webmaster, IndexNow
 
 ### Deploy to Azure
+
+Full checklist, app settings and preflight: [`docs/GO-LIVE.md`](docs/GO-LIVE.md).
 
 ```bash
 # Build frontend

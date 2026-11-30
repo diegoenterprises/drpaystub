@@ -10,6 +10,9 @@ import './PayStubForm.scss';
 import AC from '../../../redux/actions/actionCreater';
 import { states } from './states';
 import AddressAutocomplete from '../../AddressAutocomplete';
+import { Panel } from '../../surface/Panel';
+import { W4Drawing } from '../../surface/Drawings';
+import { IconPerson, IconBuilding, IconShield } from '../../surface/Icons';
 
 function Step2(props) {
     const [data, setData] = useState(states);
@@ -29,17 +32,29 @@ function Step2(props) {
         [],
     );
     const resolver = useYupValidationResolver(validationSchema);
-    const { handleSubmit, register, errors, control, setValue } = useForm({
+    const { handleSubmit, register, errors, control, setValue, watch } = useForm({
         defaultValues: validationSchema.cast({
             employment_status: props.employementStatus,
         }),
         resolver,
     });
     const onSubmit = data => {
-        props.selectedState(data.state);
-        props.step2Fn(data);
+        props.selectedState(data.employee_state);
+        // "Employee" or "Contractor" is kept under its own name: Step 3 reuses
+        // employment_status for Hourly / Salary.
+        props.step2Fn({
+            ...data,
+            worker_type: data.employment_status,
+            w4_multiple_jobs: data.w4_multiple_jobs === true,
+        });
         props.changeStep(3);
     };
+
+    // State and worker type currently selected (drive the optional tax fields).
+    const selectedEmployeeState = watch('employee_state', props.state || '');
+    const selectedWorkerType = watch('employment_status', props.employementStatus || '');
+    const needsCounty = ['MARYLAND', 'INDIANA'].includes(String(selectedEmployeeState || '').toUpperCase());
+    const live = watch();
 
     const handleEmployeeAddressSelect = (place) => {
         if (place.city) {
@@ -55,6 +70,11 @@ function Step2(props) {
         if (place.zip) {
             setValue('employeeZipCode', place.zip);
             props.handleChange({ target: { name: 'employeeZipCode', value: place.zip } }, 2);
+        }
+        if (place.county) {
+            // Used for Maryland and Indiana county income tax.
+            props.handleChange({ target: { name: 'employee_county', value: place.county } }, 2);
+            setTimeout(() => setValue('employee_county', place.county), 0);
         }
         props.handleChange({
             target: { name: 'employee_address_verified', value: JSON.stringify({
@@ -83,17 +103,9 @@ function Step2(props) {
     let content = props.content;
 
     return (
-        <div className="PayStubForm formStep mt-3">
-            <form onSubmit={handleSubmit(onSubmit)}>
-                <span className="badge badge-pill badge-soft-primary">Step 2</span>
-                <h2>{props.employementStatus == 'Employee' ? 'Employee' : 'Contractor'} Information</h2>
-                <hr />
-                <Typography>Note:</Typography>
-                <Typography style={{ fontStyle: 'italic', fontSize: 13 }}>
-                    <span style={{ color: 'red' }}>*</span> marked fields are mandatory, the rest are optional
-                </Typography>
-                <br />
-
+        <form onSubmit={handleSubmit(onSubmit)} className="sx-step">
+            <div>
+                <Panel icon={<IconPerson />} label="Step 2 · Employee" title="Who is being paid" tag={live.employee_name ? 'In progress' : 'Required'} tagTone={live.employee_name ? 'info' : 'warn'}>
                 <div className="form-group required" style={{ width: '100%' }}>
                     <label className="label-input">Employment status</label>
                     <div className="position-relative">
@@ -183,6 +195,8 @@ function Step2(props) {
                         {errors.ssid && <span>{errors.ssid.message}</span>}
                     </small>
                 </div>
+                </Panel>
+                <Panel icon={<IconBuilding />} label="Home address" title="Where the employee lives" tag="Sets state and local tax" tagTone="info">
                 <div className="form-group" style={{ width: '100%' }}>
                     <label htmlFor="employee_address">
                         Address <span className="text-muted">(Optional)</span>
@@ -257,9 +271,28 @@ function Step2(props) {
                         {getAllStates()}
                     </select>
                     <small id="passwordHelp" className="text-danger">
-                        {errors.state && <span>{errors.state.message}</span>}
+                        {errors.employee_state && <span>{errors.employee_state.message}</span>}
                     </small>
                 </div>
+                {needsCounty && (
+                    <div className="form-group" style={{ width: '100%' }}>
+                        <label htmlFor="employee_county">
+                            County of residence <span className="text-muted">(Optional)</span>
+                        </label>
+                        <input
+                            ref={register}
+                            type="text"
+                            defaultValue={props.step2.employee_county || content.employee_county || ''}
+                            className="form-control"
+                            placeholder="Ex. Montgomery County"
+                            id="employee_county"
+                            name="employee_county"
+                        />
+                        <small className="text-muted">
+                            Maryland and Indiana withhold a county income tax based on where the employee lives.
+                        </small>
+                    </div>
+                )}
                 <div className="form-group" style={{ width: '100%' }}>
                     <label htmlFor="employeeZipCode">
                         Zip code <span className="text-muted">(Optional)</span>
@@ -272,7 +305,6 @@ function Step2(props) {
                         id="employeeZipCode"
                         defaultValue={props.step2.employeeZipCode}
                         name="employeeZipCode"
-                        value={content.employeeZipCode}
                         onChange={e => props.handleChange(e, 2)}
                         max="99999"
                         min="10000"
@@ -290,13 +322,14 @@ function Step2(props) {
                         placeholder="Ex. 123457"
                         id="employee_Id"
                         name="employee_Id"
-                        value={content.employee_Id}
                         onChange={e => props.handleChange(e, 2)}
                     />
                 </div>
+                </Panel>
+                <Panel icon={<IconShield />} label="Withholding" title="Form W-4 details" tag={selectedWorkerType === 'Contractor' ? 'Not withheld' : 'Federal and state'} tagTone={selectedWorkerType === 'Contractor' ? 'muted' : 'info'}>
                 <div className="form-group" style={{ width: '100%' }}>
                     <label htmlFor="martialStatus">
-                        Martial Status <span className="text-muted">(Optional)</span>
+                        Tax filing status <span className="text-muted">(Form W-4)</span>
                     </label>
                     <select
                         ref={register}
@@ -310,14 +343,14 @@ function Step2(props) {
                         // onChange={e => props.handleChange(e, 2)}
                     >
                         <option value="Single Taxpayers">Single</option>
-                        <option value="Married Jointly & Surviving Spouses">Married</option>
-                        <option value="Married Filing Separately">Married and living separately</option>
-                        <option value="Head of Household">Head on Household</option>
+                        <option value="Married Jointly & Surviving Spouses">Married filing jointly</option>
+                        <option value="Married Filing Separately">Married filing separately</option>
+                        <option value="Head of Household">Head of household</option>
                     </select>
                 </div>
                 <div className="form-group" style={{ width: '100%' }}>
                     <label htmlFor="noOfDependants">
-                        Number Of Dependants <span className="text-muted">(Optional)</span>
+                        Children under 17 <span className="text-muted">(Optional, Form W-4 Step 3)</span>
                     </label>
                     <select
                         ref={register}
@@ -327,10 +360,9 @@ function Step2(props) {
                         className="form-control"
                         id="noOfDependants"
                         name="noOfDependants"
-                        value={content.noOfDependants}
                         onChange={e => props.handleChange(e, 2)}
                     >
-                        <option value="">Select Dependants</option>
+                        <option value="">None</option>
                         <option value="1">1</option>
                         <option value="2">2</option>
                         <option value="3">3</option>
@@ -354,10 +386,9 @@ function Step2(props) {
                         className="form-control"
                         id="blindExemptions"
                         name="blindExemptions"
-                        value={content.blindExemptions}
                         onChange={e => props.handleChange(e, 2)}
                     >
-                        <option value="">Select Exemptions</option>
+                        <option value="">None</option>
                         <option value="1">1</option>
                         <option value="2">2</option>
                         <option value="3">3</option>
@@ -370,16 +401,89 @@ function Step2(props) {
                     </select>
                 </div>
 
-                <div className="text-center mt-4">
-                    <button type="submit" className="btn btn-secondary">
-                        Salary Information <i className="fa fa-chevron-right"></i>
-                    </button>
-                    <p className="text-muted mt-3">
-                        <small>You can always go back to the previous step to edit your information!</small>
-                    </p>
+                <div className="form-group" style={{ width: '100%' }}>
+                    <label htmlFor="w4_other_dependents">
+                        Other dependents <span className="text-muted">(Optional, Form W-4 Step 3)</span>
+                    </label>
+                    <select
+                        ref={register}
+                        autoComplete="off"
+                        defaultValue={props.step2.w4_other_dependents || ''}
+                        className="form-control"
+                        id="w4_other_dependents"
+                        name="w4_other_dependents"
+                    >
+                        <option value="">None</option>
+                        <option value="1">1</option>
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                        <option value="4">4</option>
+                        <option value="5">5</option>
+                        <option value="6">6</option>
+                    </select>
                 </div>
-            </form>
-        </div>
+                <div className="form-group" style={{ width: '100%' }}>
+                    <label className="form-check-label" htmlFor="w4_multiple_jobs">
+                        <input
+                            ref={register}
+                            type="checkbox"
+                            id="w4_multiple_jobs"
+                            name="w4_multiple_jobs"
+                            defaultChecked={props.step2.w4_multiple_jobs === true}
+                            style={{ marginRight: 8 }}
+                        />
+                        Two jobs, or married and spouse also works <span className="text-muted">(Form W-4 Step 2)</span>
+                    </label>
+                </div>
+                <div className="form-group" style={{ width: '100%' }}>
+                    <label htmlFor="w4_extra_withholding">
+                        Extra federal withholding each pay period <span className="text-muted">(Optional, Form W-4 Step 4c)</span>
+                    </label>
+                    <input
+                        ref={register}
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        defaultValue={props.step2.w4_extra_withholding || ''}
+                        className="form-control"
+                        placeholder="Ex. 25.00"
+                        id="w4_extra_withholding"
+                        name="w4_extra_withholding"
+                    />
+                </div>
+                {selectedWorkerType === 'Contractor' && (
+                    <p className="text-muted" style={{ fontSize: 13 }}>
+                        Independent contractor: no federal, state, Social Security or Medicare tax is withheld from the payment.
+                    </p>
+                )}
+
+                </Panel>
+                <div className="sx-nav">
+                    <span />
+                    <button type="submit" className="sx-btn is-primary">
+                        <span className="sx-btn-text">Continue to pay</span>
+                        <i className="fa fa-chevron-right"></i>
+                    </button>
+                </div>
+            </div>
+            <aside className="sx-step-aside">
+                <Panel label={selectedWorkerType === 'Contractor' ? 'Contractor' : 'Withholding certificate'} tag="Live" tagTone="info">
+                    <W4Drawing
+                        worker={selectedWorkerType}
+                        name={live.employee_name}
+                        ssn={live.ssid}
+                        filing={live.maritial_status}
+                        twoJobs={live.w4_multiple_jobs === true}
+                        children={live.noOfDependants}
+                        other={live.w4_other_dependents}
+                        extra={live.w4_extra_withholding}
+                        state={selectedEmployeeState}
+                        county={live.employee_county}
+                    />
+                    <p className="sx-caption">The stub's federal and state withholding is calculated from these entries.</p>
+                </Panel>
+            </aside>
+        </form>
     );
 }
 export default connect(state => state, {
