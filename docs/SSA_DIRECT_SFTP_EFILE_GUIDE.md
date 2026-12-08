@@ -1,6 +1,6 @@
 # Option 3: Direct SSA SFTP Integration — Implementation Guide
 
-> For DrPaystub / Saurellius — Eusorone Technologies Inc.
+> For DrPaystub / Saurellius — Dr. Paystub Corp.
 
 ## Overview
 
@@ -22,7 +22,7 @@ This guide covers how to register as an **electronic filer** with the Social Sec
 
 | Item | Description |
 |------|-------------|
-| **Company EIN** | Eusorone Technologies Inc. EIN |
+| **Company EIN** | Dr. Paystub Corp. EIN |
 | **Company Name** | As registered with IRS |
 | **Responsible Individual** | Name, SSN, title of business owner/officer |
 | **Contact Info** | Phone, email for SSA communications |
