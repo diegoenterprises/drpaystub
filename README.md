@@ -382,7 +382,7 @@ az webapp deploy --resource-group drpaystub-prod --name drpaystub-app \
 
 Proprietary software. All rights reserved.
 
-**Saurellius** is a product of **Eusorone Technologies Inc.**
+**Saurellius** is a product of **Dr. Paystub Corp.**
 
 ---
 
