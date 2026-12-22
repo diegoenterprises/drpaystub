@@ -1,31 +1,9 @@
 const fs = require("fs");
 const path = require("path");
 
-// ─── Azure Communication Services Email ──────────────────────────────────────
-const ACS_CONNECTION_STRING = process.env.AZURE_EMAIL_CONNECTION_STRING || "";
-const FROM_EMAIL = process.env.FROM_EMAIL || "DoNotReply@drpaystub.net";
+const { sendMail } = require("../services/hostmail.cjs");
 const APP_URL = process.env.FRONTEND_URL || process.env.URL || "https://drpaystub.net";
 
-let emailClient = null;
-let configured = false;
-
-(async function initEmail() {
-  if (!ACS_CONNECTION_STRING) {
-    console.warn("[Email] AZURE_EMAIL_CONNECTION_STRING not set — emails will be logged only");
-    return;
-  }
-  try {
-    const { EmailClient } = require("@azure/communication-email");
-    emailClient = new EmailClient(ACS_CONNECTION_STRING);
-    configured = true;
-    console.log("[Email] Azure Communication Services Email configured");
-  } catch (err) {
-    console.warn("[Email] @azure/communication-email not available:", err.message);
-  }
-})();
-
-// ─── Branded HTML Email Template (Saurellius — EusoTrip design language) ─────
-// Dark slate canvas, frosted glass card, gradient accent bar, Jony Ive precision.
 function brandedEmail(title, bodyHtml) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -131,45 +109,6 @@ function divider() {
   </table>`;
 }
 
-// ─── Core Send Function (Azure Email) ────────────────────────────────────────
-async function azureSend(options) {
-  if (!configured || !emailClient) {
-    console.log("[Email] NOT configured — would send:", { to: options.to, subject: options.subject });
-    console.log("[Email] configured:", configured, "emailClient:", !!emailClient);
-    return false;
-  }
-  try {
-    console.log("[Email] Sending to:", options.to, "from:", FROM_EMAIL, "subject:", options.subject);
-    const message = {
-      senderAddress: FROM_EMAIL,
-      content: {
-        subject: options.subject,
-        html: options.html || "",
-        plainText: options.text || "",
-      },
-      recipients: {
-        to: [{ address: options.to }],
-      },
-    };
-    if (options.attachments && options.attachments.length > 0) {
-      message.attachments = options.attachments;
-      console.log("[Email] Attachments:", options.attachments.length, "files");
-    }
-    const poller = await emailClient.beginSend(message);
-    console.log("[Email] Poller started, waiting for completion...");
-    const result = await poller.pollUntilDone();
-    console.log("[Email] Result:", JSON.stringify({ status: result.status, id: result.id, error: result.error }));
-    if (result.status !== "Succeeded") {
-      console.error("[Email] Send did not succeed. Status:", result.status, "Error:", JSON.stringify(result.error));
-    }
-    return result.status === "Succeeded";
-  } catch (error) {
-    console.error("[Email] Failed:", error.message);
-    console.error("[Email] Error details:", JSON.stringify({ code: error.code, statusCode: error.statusCode, details: error.details }));
-    return false;
-  }
-}
-
 // ─── Paystub Delivery Email (with PDF attachments) ──────────────────────────
 const sendEmail = async (to, zipSrc, employee_name) => {
   try {
@@ -200,7 +139,7 @@ const sendEmail = async (to, zipSrc, employee_name) => {
       <p style="margin:16px 0 0;font-size:12px;color:#475569">If you have any questions, visit <a href="${APP_URL}" style="color:#a78bfa;text-decoration:none">drpaystub.net</a>.</p>
     `);
 
-    await azureSend({
+    await sendMail({
       to,
       subject: "Your Pay Stub is Ready - Saurellius",
       html,
@@ -225,7 +164,7 @@ const sendVerificationEmail = async (to, token) => {
     <p style="margin:12px 0 0;font-size:12px;color:#475569">This link expires in 24 hours. If you didn't create this account, ignore this email.</p>
   `);
 
-  await azureSend({
+  await sendMail({
     to,
     subject: "Verify Your Saurellius Account",
     html,
@@ -244,7 +183,7 @@ const sendResetPasswordEmail = async (to, token) => {
     <p style="margin:12px 0 0;font-size:12px;color:#475569">This link expires in 1 hour. If you didn't request this, ignore this email.</p>
   `);
 
-  await azureSend({
+  await sendMail({
     to,
     subject: "Reset Your Saurellius Password",
     html,
@@ -260,7 +199,7 @@ const sendOTP = async (to, otp) => {
     <p style="margin:12px 0 0;font-size:12px;color:#475569">This code expires in 10 minutes.</p>
   `);
 
-  await azureSend({
+  await sendMail({
     to,
     subject: "Your Saurellius Verification Code: " + otp,
     html,
@@ -276,7 +215,7 @@ const changePasswordEmail = async (to, password) => {
     <p style="margin:12px 0 0;font-size:12px;color:#475569">Please change this password after logging in.</p>
   `);
 
-  await azureSend({
+  await sendMail({
     to,
     subject: "Saurellius - Password Changed",
     html,
@@ -348,7 +287,7 @@ const sendPaystubPDFs = async (to, employee_name, pdfPaths, passwordDetails) => 
       <p style="margin:16px 0 0;font-size:12px;color:#475569">Questions? Visit <a href="${APP_URL}" style="color:#a78bfa;text-decoration:none">drpaystub.net</a> &mdash; we're here to help.</p>
     `);
 
-    const result = await azureSend({
+    const result = await sendMail({
       to,
       subject: `Your Pay Stub${plural ? "s" : ""} from Saurellius`,
       html,

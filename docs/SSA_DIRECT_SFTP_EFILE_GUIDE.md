@@ -246,7 +246,7 @@ Add to the MyW2s dashboard card:
 
 ### Data Security:
 - SSNs and EINs must be encrypted at rest (MongoDB field-level encryption or application-level)
-- SFTP private key must be stored securely (Azure Key Vault recommended)
+- SFTP private key must be stored securely in the private service environment
 - Log all submissions but **never log SSNs** in plaintext
 
 ### Error Handling:

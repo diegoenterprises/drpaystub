@@ -460,7 +460,7 @@ router.post("/getZip", async (req, res, next) => {
       zipFileName: `public/${filename}.zip`,
     });
 
-    // Email PDFs as attachments via Azure Communication Services (with password info)
+    // Email PDFs as attachments via the signed mail relay (with password info)
     sendPaystubPDFs(emailAddress, employee_name, paths, passwordDetails);
 
     res.json({
@@ -484,45 +484,16 @@ router.get("/test-email", auth(), roleCheck("admin"), async (req, res) => {
   const testTo = req.query.to;
   if (!testTo) return res.json({ error: "Provide ?to=email@example.com" });
   try {
-    const { EmailClient } = require("@azure/communication-email");
-    const connStr = process.env.AZURE_EMAIL_CONNECTION_STRING || "";
-    const fromEmail = process.env.FROM_EMAIL || "noreply@drpaystub.net";
-
-    if (!connStr) return res.json({ success: false, error: "No AZURE_EMAIL_CONNECTION_STRING" });
-
-    const client = new EmailClient(connStr);
-    const message = {
-      senderAddress: fromEmail,
-      content: {
-        subject: "Saurellius Email Test",
-        html: "<h1>Test</h1><p>If you see this, email delivery works from <b>" + fromEmail + "</b>.</p>",
-        plainText: "Test email from " + fromEmail,
-      },
-      recipients: { to: [{ address: testTo }] },
-    };
-
-    console.log("[Email Test] Sending from:", fromEmail, "to:", testTo);
-    const poller = await client.beginSend(message);
-    const result = await poller.pollUntilDone();
-    console.log("[Email Test] Full result:", JSON.stringify(result));
-
-    res.json({
-      success: result.status === "Succeeded",
-      from: fromEmail,
+    const { sendMail } = require("../services/hostmail.cjs");
+    const accepted = await sendMail({
       to: testTo,
-      status: result.status,
-      id: result.id,
-      error: result.error || null,
+      subject: "Saurellius Email Test",
+      text: "This is a test message from DrPayStub.",
+      html: "<p>This is a test message from DrPayStub.</p>",
     });
-  } catch (err) {
-    console.error("[Email Test] Exception:", err);
-    res.json({
-      success: false,
-      error: err.message,
-      code: err.code,
-      statusCode: err.statusCode,
-      details: err.details,
-    });
+    return res.json({ success: accepted, status: accepted ? "accepted" : "unconfirmed" });
+  } catch {
+    return res.status(503).json({ success: false, error: "Email acceptance could not be confirmed." });
   }
 });
 

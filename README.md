@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://www.drpaystub.net">
-    <img src="https://img.shields.io/badge/Live-drpaystub.net-7c3aed?style=for-the-badge&logo=microsoftazure&logoColor=white" alt="Live Site" />
+    <img src="https://img.shields.io/badge/Live-drpaystub.net-7c3aed?style=for-the-badge&logoColor=white" alt="Live Site" />
   </a>
   <img src="https://img.shields.io/badge/Node.js-18+-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node.js" />
   <img src="https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React" />
@@ -26,7 +26,7 @@
 
 **Saurellius** is a full-stack SaaS platform for generating professional payroll documents -- paystubs and W-2 forms. Built for small businesses, contractors, freelancers, and self-employed individuals who need accurate, compliant pay documentation.
 
-Every generated PDF is individually password-protected, digitally watermarked, and delivered via branded email through Azure Communication Services. Every final pay stub carries a QR code and a verification code that opens a public check at drpaystub.net/verify.
+Every generated PDF is individually password-protected, digitally watermarked, and delivered via branded email through the Hostinger mail relay. Every final pay stub carries a QR code and a verification code that opens a public check at drpaystub.net/verify.
 
 ### Live Platform
 
@@ -114,7 +114,7 @@ Every generated PDF is individually password-protected, digitally watermarked, a
 - **Stripe mode indicator** -- live/dev badge
 
 ### Email & Notifications
-- **Branded email delivery** via Azure Communication Services from `noreply@drpaystub.net`
+- **Branded email delivery** via the Hostinger mail relay from `noreply@drpaystub.net`
 - **Password formula included** -- each email lists the password for every attached stub
 - **Purchase confirmation** -- receipt with order details
 - **Email verification** -- secure signup flow
@@ -138,10 +138,10 @@ Every generated PDF is individually password-protected, digitally watermarked, a
 | **Database** | MongoDB Atlas (Mongoose ODM) |
 | **PDF Engine** | PDFKit (paystubs) + pdf-lib (W-2 forms) + Sharp (image rendering) |
 | **Payments** | Stripe (PaymentElement, Subscriptions, Webhooks) |
-| **Email** | Azure Communication Services |
+| **Email** | the Hostinger mail relay |
 | **Auth** | JWT with bcrypt password hashing |
-| **Hosting** | Azure App Service (B2, Node 20 LTS) |
-| **DNS/CDN** | Azure DNS |
+| **Hosting** | Hostinger VPS |
+| **DNS/CDN** | Hostinger DNS |
 | **Analytics** | Google Analytics, Facebook Pixel, Taboola, Outbrain |
 | **SEO** | Google Search Console, Bing Webmaster, Yandex, IndexNow |
 
@@ -177,7 +177,7 @@ drpaystub/
 ├── services/
 │   ├── pdf-generator-pdfkit.js # Primary PDF engine (PDFKit) for paystubs
 │   ├── pdf-generator.js       # Sharp-based image renderer for paystubs
-│   ├── email.service.js       # Azure ACS email service
+│   ├── email.service.js       # Signed email service
 │   ├── paystub.service.js     # Tax calculations & pay logic
 │   └── ...
 ├── models/                    # MongoDB schemas (User, Paystub, W2Record, Subscription)
@@ -216,8 +216,8 @@ STRIPE_TEST_KEY=sk_test_...
 STRIPE_LIVE_KEY=sk_live_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 
-# Azure Communication Services (Email)
-ACS_CONNECTION_STRING=endpoint=https://...
+# the Hostinger mail relay (Email)
+HOSTINGER_MAIL_KEY=
 FROM_EMAIL=noreply@drpaystub.net
 
 # URLs
@@ -340,32 +340,7 @@ See [`docs/SSA_DIRECT_SFTP_EFILE_GUIDE.md`](docs/SSA_DIRECT_SFTP_EFILE_GUIDE.md)
 
 ## Deployment
 
-The platform is deployed on **Azure App Service** with the following infrastructure:
-
-- **App Service:** `drpaystub-app` (B2 plan, Node.js 20 LTS)
-- **Database:** MongoDB Atlas
-- **Email:** Azure Communication Services (`noreply@drpaystub.net`)
-- **DNS:** Azure DNS for `drpaystub.net`
-- **Payments:** Stripe (live mode -- PaymentElement + Subscriptions)
-- **SEO:** Google Search Console, Bing Webmaster, Yandex Webmaster, IndexNow
-
-### Deploy to Azure
-
-Full checklist, app settings and preflight: [`docs/GO-LIVE.md`](docs/GO-LIVE.md).
-
-```bash
-# Build frontend
-cd client && npm run build && cd ..
-
-# Create deployment zip (no node_modules)
-zip -r /tmp/drpaystub-deploy.zip . -x "node_modules/*" "client/node_modules/*" ".git/*"
-
-# Deploy
-az webapp deploy --resource-group drpaystub-prod --name drpaystub-app \
-  --src-path /tmp/drpaystub-deploy.zip --type zip
-```
-
----
+The live Hostinger VPS serves DrPayStub and Saurellius as separate applications. Use the release checks in [GO-LIVE.md](docs/GO-LIVE.md). Keep the signed mail relay on the loopback interface. Use a separate HOSTINGER_MAIL_KEY per application. Never include service credentials in a release.
 
 ## Subscription Tiers
 

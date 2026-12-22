@@ -15,7 +15,7 @@ const { STRIPE_LIVE_KEY, STRIPE_TEST_KEY, STRIPE_MODE } = process.env;
 const stripeKey = STRIPE_MODE === "dev" ? STRIPE_TEST_KEY : STRIPE_LIVE_KEY;
 const stripe = require("stripe")(stripeKey);
 
-// Helper: extract client IP from request (works behind Azure proxy)
+// Helper: extract client IP from request (works behind the reverse proxy)
 function getClientIp(req) {
   return (req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket?.remoteAddress || null;
 }
