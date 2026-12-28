@@ -103,7 +103,7 @@ function numberToWords(num) {
 
 // ─── PDFKit Direct Paystub Renderer ──────────────────────────────────────────
 // Renders paystubs directly using PDFKit's built-in Helvetica fonts.
-// Zero system-font dependencies. Works on any OS including Azure Linux.
+// Zero system-font dependencies. Works on any OS including Linux.
 // Layout matches the reference earnings statement + check voucher design.
 
 // ─── 6 Template Color Themes ─────────────────────────────────────────────────

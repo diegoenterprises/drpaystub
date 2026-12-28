@@ -1,52 +1,11 @@
 const express = require('express');
 const router = express.Router();
 
-// ─── Azure Communication Services Email ─────────────────────────────────────
-const ACS_CONNECTION_STRING = process.env.AZURE_EMAIL_CONNECTION_STRING || "";
-const FROM_EMAIL = process.env.FROM_EMAIL || "DoNotReply@drpaystub.net";
+const { sendMail } = require("../services/hostmail.cjs");
 const ADMIN_EMAIL = "diego@drpaystub.net";
 const APP_URL = process.env.FRONTEND_URL || process.env.URL || "https://drpaystub.net";
 const LOGO_URL = `${APP_URL}/logo192.png`;
 
-let emailClient = null;
-let configured = false;
-
-(async function initEmail() {
-  if (!ACS_CONNECTION_STRING) {
-    console.warn("[Sendmails] AZURE_EMAIL_CONNECTION_STRING not set — emails will be logged only");
-    return;
-  }
-  try {
-    const { EmailClient } = require("@azure/communication-email");
-    emailClient = new EmailClient(ACS_CONNECTION_STRING);
-    configured = true;
-    console.log("[Sendmails] Azure Email configured");
-  } catch (err) {
-    console.warn("[Sendmails] @azure/communication-email not available:", err.message);
-  }
-})();
-
-async function azureSend(options) {
-  if (!configured || !emailClient) {
-    console.log("[Sendmails] NOT configured — would send:", { to: options.to, subject: options.subject });
-    return false;
-  }
-  try {
-    const message = {
-      senderAddress: FROM_EMAIL,
-      content: { subject: options.subject, html: options.html || "", plainText: options.text || "" },
-      recipients: { to: [{ address: options.to }] },
-    };
-    const poller = await emailClient.beginSend(message);
-    const result = await poller.pollUntilDone();
-    return result.status === "Succeeded";
-  } catch (error) {
-    console.error("[Sendmails] Azure send failed:", error.message);
-    return false;
-  }
-}
-
-// ─── Branded Email Template (matches email.service.js design language) ───────
 function brandedEmail(title, bodyHtml) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -146,7 +105,7 @@ router.post('/contact', async function (req, res) {
     `);
 
     try {
-        const sent = await azureSend({
+        const sent = await sendMail({
             to: ADMIN_EMAIL,
             subject: `Dr.Paystub, New Contact Request!`,
             html,
@@ -184,7 +143,7 @@ router.post('/newsletter', async function (req, res) {
           </table>
         `);
 
-        await azureSend({
+        await sendMail({
             to: ADMIN_EMAIL,
             subject: 'Dr.Paystub — New Newsletter Subscriber!',
             html: adminHtml,
@@ -218,7 +177,7 @@ router.post('/newsletter', async function (req, res) {
           <p style="margin:16px 0 0;font-size:12px;color:#475569">— The Saurellius Team at Dr. Paystub Corp</p>
         `);
 
-        await azureSend({
+        await sendMail({
             to: email,
             subject: 'Welcome to the Saurellius Newsletter!',
             html: welcomeHtml,

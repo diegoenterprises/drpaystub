@@ -42,18 +42,9 @@ The server and site work with any Stripe account: everything comes from the sett
 
 Customers saved from the old Stripe account keep working: a saved customer id that does not exist in the new account is replaced with a new customer on the next checkout.
 
-## 2. App settings on Azure
+## 2. VPS settings
 
-The server reads these at start. Set them once in the Azure portal (App Service `drpaystub-app` > Settings > Environment variables) or with the CLI:
-
-```bash
-az webapp config appsettings set --resource-group drpaystub-prod --name drpaystub-app --settings \
-  NODE_ENV=production \
-  PUBLIC_BASE_URL=https://www.drpaystub.net \
-  W2_FILE_DIR=/home/data/w2 \
-  COMPANY_LOGO_DIR=/home/data/company-logos \
-  PAYSTUB_COUPON_CODE='<code, 8+ characters>'
-```
+Set private service variables before startup. Keep private files outside the release directory. Use the current approved volume paths. Keep the public origin at https://www.drpaystub.net.
 
 | Setting | Required | Notes |
 |---|---|---|
@@ -64,15 +55,15 @@ az webapp config appsettings set --resource-group drpaystub-prod --name drpaystu
 | `STRIPE_TEST_KEY` | Yes (dev) | `sk_test_…` |
 | `STRIPE_WEBHOOK_SECRET` | Yes | `whsec_…` from Stripe > Developers > Webhooks, endpoint `https://www.drpaystub.net/api/stripe/webhook` |
 | `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PROFESSIONAL`, `STRIPE_PRICE_UNLIMITED` | Yes | `price_…` IDs for the subscription plans |
-| `AZURE_EMAIL_CONNECTION_STRING`, `FROM_EMAIL` | Yes | Pay stub and password emails |
+| `HOSTINGER_MAIL_KEY`, `FROM_EMAIL` | Yes | Pay stub and password emails |
 | `FRONTEND_URL`, `URL` | Yes | `https://www.drpaystub.net` |
 | `PUBLIC_BASE_URL` | Yes | Printed in every QR code. Default `https://www.drpaystub.net`. |
-| `W2_FILE_DIR` | Yes | Paid W-2 files. Use `/home/data/w2` (survives deploys). |
-| `COMPANY_LOGO_DIR` | Yes | Uploaded employer logos. Use `/home/data/company-logos`. |
+| `W2_FILE_DIR` | Yes | Paid W-2 files. Use the persistent W-2 directory. |
+| `COMPANY_LOGO_DIR` | Yes | Uploaded employer logos. Use the persistent logo directory. |
 | `PAYSTUB_COUPON_CODE` | No | Free pay stub promo code. Off when unset. |
 | `W2_COUPON_CODE` | No | Free W-2 promo code. Off when unset. |
 
-Files under `/home/data` persist across zip deploys. Files under `/home/site/wwwroot` do not.
+Verify both private mounts before changing the application directory.
 
 ## 3. Build the client with the live settings
 
@@ -93,28 +84,15 @@ Pass: `Compiled successfully` (warnings are fine). `REACT_APP_STRIPE_LIVE_KEY` i
 
 ## 4. Deploy
 
-Leave customer files and local secrets out of the zip:
-
-```bash
-zip -r /tmp/drpaystub-deploy.zip . \
-  -x "node_modules/*" "client/node_modules/*" ".git/*" \
-     "storage/*" "public/*.pdf" "public/*.zip" "config/config.env" "scripts/e2e/shots/*"
-
-az webapp deploy --resource-group drpaystub-prod --name drpaystub-app \
-  --src-path /tmp/drpaystub-deploy.zip --type zip
-```
+Compare the candidate with the approved Hostinger release. Check the private file mounts, MongoDB connection, signed mail relay and payment webhook before release. Preserve the previous deployment. Exclude secrets and private files from any package. Never deploy this repository automatically.
 
 ## 5. Preflight on the server
 
+Run from the release directory in the service environment.
+
 ```bash
-az webapp ssh --resource-group drpaystub-prod --name drpaystub-app
-# then, inside the SSH session:
-cd /home/site/wwwroot && node scripts/preflight.js --url https://www.drpaystub.net
+node scripts/preflight.js --url https://www.drpaystub.net
 ```
-
-Pass: last line `READY: 0 fail`. Each `WARN` names a setting that is off or a follow-up.
-
-The preflight also checks that `https://drpaystub.net/V/<code>` reaches the verify page. Every QR code uses the bare domain (no `www`), so the apex must serve the site or redirect to `www` over HTTPS. If that line fails, add the apex as a custom domain with a managed certificate on the App Service, or add an HTTPS redirect at DNS.
 
 ## 6. Smoke test in a browser
 

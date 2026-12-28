@@ -7,8 +7,7 @@
 //   node scripts/preflight.js --url https://www.drpaystub.net
 //                                             also checks the running site
 //
-// Run it with the production app settings loaded (on Azure: SSH into the
-// app, or `az webapp ssh`, then run it from /home/site/wwwroot).
+// Run on the VPS with the production service environment.
 // Exit code 0 = ready, 1 = at least one FAIL. WARN lines do not block.
 
 const fs = require("fs");
@@ -54,8 +53,8 @@ else if (env.PAYSTUB_COUPON_CODE.length < 8) fail("PAYSTUB_COUPON_CODE", "shorte
 else pass("PAYSTUB_COUPON_CODE", "set");
 if (env.W2_COUPON_CODE && env.W2_COUPON_CODE.length < 8) fail("W2_COUPON_CODE", "shorter than 8 characters (easy to guess).");
 
-if (!env.AZURE_EMAIL_CONNECTION_STRING || !env.FROM_EMAIL) warn("AZURE_EMAIL_CONNECTION_STRING / FROM_EMAIL", "not both set. Pay stub and password emails will not send.");
-else pass("Email", "connection string and sender set");
+if (!/^[a-f0-9]{64}$/.test(env.HOSTINGER_MAIL_KEY || "")) fail("HOSTINGER_MAIL_KEY", "Missing or invalid mail signing key.");
+else pass("Email", "mail signing key format checked");
 
 const base = env.PUBLIC_BASE_URL || "https://www.drpaystub.net";
 if (!/^https:\/\//.test(base)) fail("PUBLIC_BASE_URL", `"${base}" must start with https://. It is printed in every QR code.`);

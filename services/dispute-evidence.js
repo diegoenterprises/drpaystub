@@ -16,7 +16,7 @@ const MAX_LOG = 50;
 function clientIp(req) {
   const forwarded = String((req && req.headers && req.headers["x-forwarded-for"]) || "").split(",")[0].trim();
   const ip = forwarded || (req && (req.ip || (req.socket && req.socket.remoteAddress))) || "";
-  // Azure App Service sends "203.0.113.5:54321": drop the port from IPv4 addresses.
+  // A proxy may forward "203.0.113.5:54321": drop the port from IPv4 addresses.
   return String(ip).replace(/^::ffff:/, "").replace(/^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/, "$1").slice(0, 64);
 }
 

@@ -108,7 +108,7 @@ export default function PrivacyPolicy() {
                     <p>We take data security seriously and implement multiple layers of protection:</p>
                     <ul>
                         <li><strong>SSL/TLS Encryption</strong> — all data transmitted between your browser and our servers is encrypted using industry-standard TLS 1.3 protocols</li>
-                        <li><strong>Secure Infrastructure</strong> — our platform is hosted on Microsoft Azure with enterprise-grade security, including DDoS protection and regular vulnerability scanning</li>
+                        <li><strong>Secure Infrastructure</strong> — we host the platform on a Hostinger VPS.</li>
                         <li><strong>Access Controls</strong> — personal information is accessible only by authorized personnel who are required to maintain confidentiality</li>
                         <li><strong>PCI Compliance</strong> — all payment transactions are processed through Stripe and are never stored on our servers</li>
                         <li><strong>Regular Audits</strong> — our systems undergo regular security scans and malware monitoring</li>
@@ -137,7 +137,7 @@ export default function PrivacyPolicy() {
                     <p>This does not include trusted third parties who assist us in operating our website, conducting our business, or serving you — so long as those parties agree to keep this information confidential. These trusted partners include:</p>
                     <ul>
                         <li><strong>Stripe</strong> — payment processing</li>
-                        <li><strong>Microsoft Azure</strong> — cloud hosting and email delivery</li>
+                        <li><strong>Hostinger</strong> — application hosting and the mail relay</li>
                     </ul>
                     <p>We may also release information when its release is appropriate to comply with the law, enforce our site policies, or protect our or others' rights, property, or safety.</p>
                 </section>

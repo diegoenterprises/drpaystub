@@ -3,49 +3,14 @@ const router = express.Router();
 
 const fs = require('fs');
 
-// ─── Azure Communication Services Email ─────────────────────────────────────
-const ACS_CONNECTION_STRING = process.env.AZURE_EMAIL_CONNECTION_STRING || "";
-const FROM_EMAIL = process.env.FROM_EMAIL || "DoNotReply@drpaystub.net";
+const {sendMail} = require("../services/hostmail.cjs");
 const APP_URL = process.env.FRONTEND_URL || process.env.URL || "https://drpaystub.net";
 const LOGO_URL = `${APP_URL}/logo192.png`;
 
-let emailClient = null;
-let configured = false;
-
-(async function initEmail() {
-  if (!ACS_CONNECTION_STRING) return;
-  try {
-    const { EmailClient } = require("@azure/communication-email");
-    emailClient = new EmailClient(ACS_CONNECTION_STRING);
-    configured = true;
-  } catch (err) {
-    console.warn("[Webhooks] Azure email not available:", err.message);
-  }
-})();
-
-async function azureSendWithAttachment(to, subject, html, attachments) {
-  if (!configured || !emailClient) {
-    console.log("[Webhooks] Email not configured — would send:", { to, subject });
-    return;
-  }
-  try {
-    const message = {
-      senderAddress: FROM_EMAIL,
-      content: { subject, html },
-      recipients: { to: [{ address: to }] },
-    };
-    if (attachments && attachments.length > 0) {
-      message.attachments = attachments;
-    }
-    const poller = await emailClient.beginSend(message);
-    const result = await poller.pollUntilDone();
-    console.log("[Webhooks] Email sent:", result.status);
-  } catch (error) {
-    console.error("[Webhooks] Email send failed:", error.message);
-  }
+function sendWithAttachment(to, subject, html, attachments) {
+  return sendMail({to, subject, html, attachments});
 }
 
-// ─── Branded Email Template ─────────────────────────────────────────────────
 function brandedEmail(title, bodyHtml) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -124,9 +89,9 @@ function brandedEmail(title, bodyHtml) {
 }
 
 // Shopify webhook removed — checkout is now powered by Stripe.
-// Email delivery functions (brandedEmail, azureSendWithAttachment) are kept
+// Email delivery functions (brandedEmail, sendWithAttachment) are kept
 // as they may be reused by other routes.
 
 module.exports = router;
 module.exports.brandedEmail = brandedEmail;
-module.exports.azureSendWithAttachment = azureSendWithAttachment;
+module.exports.sendWithAttachment = sendWithAttachment;
